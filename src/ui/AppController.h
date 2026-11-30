@@ -61,6 +61,8 @@ class AppController final : public QObject {
   Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
   Q_PROPERTY(bool discordEnabled READ discordEnabled WRITE setDiscordEnabled NOTIFY discordConfigChanged)
   Q_PROPERTY(QString discordClientId READ discordClientId WRITE setDiscordClientId NOTIFY discordConfigChanged)
+  Q_PROPERTY(bool vinylEnabled READ vinylEnabled WRITE setVinylEnabled NOTIFY vinylConfigChanged)
+  Q_PROPERTY(int vinylSize READ vinylSize WRITE setVinylSize NOTIFY vinylConfigChanged)
 
  public:
   explicit AppController(QObject* parent = nullptr);
@@ -106,12 +108,16 @@ class AppController final : public QObject {
   QString statusMessage() const { return statusMessage_; }
   bool discordEnabled() const;
   QString discordClientId() const;
+  bool vinylEnabled() const { return vinylEnabled_; }
+  int vinylSize() const { return vinylSize_; }
 
   void setVolume(double v);
   void setShuffleMode(bool shuffle);
   void setRepeatMode(bool repeat);
   void setDiscordEnabled(bool enabled);
   void setDiscordClientId(const QString& id);
+  void setVinylEnabled(bool enabled);
+  void setVinylSize(int px);
 
  public slots:
   void bootstrap();
@@ -119,6 +125,7 @@ class AppController final : public QObject {
   void setManualUserToken(const QString& token);
   void signOut();
   void refreshAll();
+  void loadDiscover();
 
   void openCollection(const QString& id, bool isPlaylist, bool isLibrary);
   void search(const QString& query);
@@ -159,6 +166,7 @@ class AppController final : public QObject {
   void activeLyricIndexChanged();
   void statusMessageChanged();
   void discordConfigChanged();
+  void vinylConfigChanged();
   void raiseRequested();
   void quitRequested();
 
@@ -202,6 +210,8 @@ class AppController final : public QObject {
   bool lyricsSynced_ = false;
   int activeLyricIndex_ = -1;
   QString statusMessage_;
+  bool vinylEnabled_ = true;
+  int vinylSize_ = 54;
 };
 
 }  // namespace orchard

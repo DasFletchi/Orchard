@@ -1,4 +1,4 @@
-QT += core gui qml quick quickcontrols2 dbus network
+QT += core gui qml quick quickcontrols2 dbus network svg
 CONFIG += c++20 link_pkgconfig
 PKGCONFIG += gstreamer-1.0 gstreamer-app-1.0 libcurl sqlite3
 TARGET = orchard

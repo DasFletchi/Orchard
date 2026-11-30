@@ -184,7 +184,11 @@ void TokenStore::launchInteractiveLogin() {
               emit loginFailed(err.isEmpty() ? QStringLiteral("Anmeldung abgebrochen.") : err);
             }
           });
-  proc->start(bin, {});
+  QStringList args;
+  if (!developerToken_.isEmpty()) {
+    args << developerToken_;
+  }
+  proc->start(bin, args);
 }
 
 }  // namespace orchard

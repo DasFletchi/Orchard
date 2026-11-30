@@ -95,6 +95,12 @@ AppController::AppController(QObject* parent)
       const QString cid = cfg.value(QStringLiteral("discordClientId")).toString();
       if (!cid.isEmpty()) discord_->setClientId(cid);
     }
+    if (cfg.contains(QStringLiteral("vinylEnabled"))) {
+      vinylEnabled_ = cfg.value(QStringLiteral("vinylEnabled")).toBool(true);
+    }
+    if (cfg.contains(QStringLiteral("vinylSize"))) {
+      vinylSize_ = std::clamp(cfg.value(QStringLiteral("vinylSize")).toInt(54), 40, 70);
+    }
   }
 
   connect(tokens_, &TokenStore::credentialsChanged, this, [this]() {
@@ -221,6 +227,8 @@ AppController::~AppController() {
   cfg[QStringLiteral("volume")] = player_->volume();
   cfg[QStringLiteral("discordEnabled")] = discord_->isEnabled();
   cfg[QStringLiteral("discordClientId")] = discord_->clientId();
+  cfg[QStringLiteral("vinylEnabled")] = vinylEnabled_;
+  cfg[QStringLiteral("vinylSize")] = vinylSize_;
   cache_->put(QStringLiteral("settings:app"),
               QString::fromUtf8(QJsonDocument(cfg).toJson(QJsonDocument::Compact)));
   delete cache_;
@@ -273,6 +281,19 @@ void AppController::setDiscordClientId(const QString& id) {
   syncDiscord();
 }
 
+void AppController::setVinylEnabled(bool enabled) {
+  if (vinylEnabled_ == enabled) return;
+  vinylEnabled_ = enabled;
+  emit vinylConfigChanged();
+}
+
+void AppController::setVinylSize(int px) {
+  const int clamped = std::clamp(px, 40, 70);
+  if (vinylSize_ == clamped) return;
+  vinylSize_ = clamped;
+  emit vinylConfigChanged();
+}
+
 void AppController::bootstrap() {
   if (tokens_->developerToken().isEmpty()) {
     tokens_->refreshDeveloperTokenAsync();
@@ -304,7 +325,6 @@ void AppController::signOut() {
 
 void AppController::refreshAll() {
   if (tokens_->developerToken().isEmpty()) return;
-  api_->fetchDiscoverCharts();
   if (tokens_->isSignedIn()) {
     api_->fetchStorefront();
     api_->fetchLibraryRecentlyAdded();
@@ -312,6 +332,11 @@ void AppController::refreshAll() {
     api_->fetchLibrarySongs();
     api_->fetchLibraryPlaylists();
   }
+}
+
+void AppController::loadDiscover() {
+  if (tokens_->developerToken().isEmpty()) return;
+  api_->fetchDiscoverCharts();
 }
 
 void AppController::openCollection(const QString& id, bool isPlaylist, bool isLibrary) {

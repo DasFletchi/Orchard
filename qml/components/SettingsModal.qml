@@ -19,25 +19,33 @@ Rectangle {
     Rectangle {
         anchors.centerIn: parent
         width: Math.min(440, parent.width - 32)
-        height: cardCol.implicitHeight + 36
+        height: Math.min(parent.height - 28, cardCol.implicitHeight + 36)
         radius: Theme.radiusLg
         color: Theme.sidebar
         border.width: 1
         border.color: Theme.border
+        clip: true
 
         MouseArea { anchors.fill: parent } // block click-through
 
-        ColumnLayout {
-            id: cardCol
+        Flickable {
             anchors.fill: parent
             anchors.margins: 18
+            contentWidth: width
+            contentHeight: cardCol.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+        ColumnLayout {
+            id: cardCol
+            width: parent.width
             spacing: 14
 
             RowLayout {
                 Layout.fillWidth: true
                 Text {
                     Layout.fillWidth: true
-                    text: "Orchard Einstellungen"
+                    text: "Einstellungen"
                     color: Theme.text
                     font.pixelSize: 16
                     font.weight: Font.Bold
@@ -193,6 +201,67 @@ Rectangle {
 
             Rectangle { Layout.fillWidth: true; height: 1; color: Theme.borderSubtle }
 
+            // Rotating Vinyl around Play Button
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Schallplatten-Ring am Play-Button"
+                        color: Theme.text
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
+                    }
+
+                    Rectangle {
+                        width: 38
+                        height: 20
+                        radius: 10
+                        color: app.vinylEnabled ? Theme.accent : Theme.surface
+                        border.width: 1
+                        border.color: app.vinylEnabled ? Theme.accent : Theme.border
+
+                        Rectangle {
+                            width: 14
+                            height: 14
+                            radius: 7
+                            y: 2
+                            x: app.vinylEnabled ? 21 : 3
+                            color: Theme.text
+                            Behavior on x { NumberAnimation { duration: 120 } }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: app.vinylEnabled = !app.vinylEnabled
+                        }
+                    }
+                }
+
+                RowLayout {
+                    visible: app.vinylEnabled
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Text {
+                        text: "Größe: " + app.vinylSize + " px"
+                        color: Theme.textMuted
+                        font.pixelSize: 12
+                        font.features: ({ "tnum": 1 })
+                    }
+                    SlimSlider {
+                        Layout.fillWidth: true
+                        fillColor: Theme.accent
+                        value: (app.vinylSize - 40) / 30.0
+                        onMoved: (v) => app.vinylSize = Math.round(40 + v * 30)
+                    }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.borderSubtle }
+
             // Discord Rich Presence
             ColumnLayout {
                 Layout.fillWidth: true
@@ -268,6 +337,7 @@ Rectangle {
                     }
                 }
             }
+        }
         }
     }
 }

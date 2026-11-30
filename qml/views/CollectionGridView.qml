@@ -91,6 +91,7 @@ Flickable {
 
         // Heading
         RowLayout {
+            visible: root.collections.length > 0 || root.tracks.length > 0
             Layout.fillWidth: true
             Text {
                 Layout.fillWidth: true

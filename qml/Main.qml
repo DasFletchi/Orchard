@@ -25,7 +25,7 @@ Window {
     readonly property bool isCompact: width >= 560 && width < 920
     readonly property bool isWide: width >= 920
 
-    property string currentPage: "discover"  // "discover" | "library" | "songs" | "album" | "search"
+    property string currentPage: "library"   // "library" | "discover" | "songs" | "album" | "search"
     property var navHistory: []
     property string drawerTab: ""            // "" | "lyrics" | "queue"
     property bool enjoyMode: false
@@ -34,7 +34,6 @@ Window {
 
     Component.onCompleted: {
         app.bootstrap()
-        if (app.signedIn) currentPage = "library"
     }
 
     Connections {
@@ -60,6 +59,9 @@ Window {
     }
 
     function navigateTo(page) {
+        if (page === "discover" && app.chartAlbums.length === 0) {
+            app.loadDiscover()
+        }
         if (page !== currentPage) {
             navHistory.push(currentPage)
             currentPage = page
@@ -75,7 +77,7 @@ Window {
         if (navHistory.length > 0) {
             currentPage = navHistory.pop()
         } else {
-            currentPage = app.signedIn ? "library" : "discover"
+            currentPage = "library"
         }
     }
 
@@ -312,9 +314,9 @@ Window {
 
                             Repeater {
                                 model: [
-                                    { id: "discover", label: "Entdecken" },
                                     { id: "library", label: "Mediathek" },
-                                    { id: "songs", label: "Titel" }
+                                    { id: "songs", label: "Titel" },
+                                    { id: "discover", label: "Entdecken" }
                                 ]
                                 delegate: Rectangle {
                                     Layout.fillWidth: true

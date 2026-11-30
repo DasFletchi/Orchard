@@ -179,27 +179,10 @@ Rectangle {
                         iconPath: "M6 5h2v14H6z M9.5 12L20 19V5z"
                         onClicked: app.previousTrack()
                     }
-                    Rectangle {
-                        width: 42
-                        height: 42
-                        radius: 21
-                        color: Theme.text
-                        VectorIcon {
-                            anchors.centerIn: parent
-                            anchors.horizontalCenterOffset: app.isPlaying ? 0 : 1
-                            width: 17
-                            height: 17
-                            filled: true
-                            iconColor: Theme.bg
-                            pathData: app.isPlaying
-                                ? "M6 5h4v14H6z M14 5h4v14h-4z"
-                                : "M7 4l13 8-13 8z"
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: app.togglePlayPause()
-                        }
+                    VinylPlayButton {
+                        buttonSize: 40
+                        vinylSize: Math.max(64, app.vinylSize + 12)
+                        onClicked: app.togglePlayPause()
                     }
                     IconButton {
                         iconSize: 18

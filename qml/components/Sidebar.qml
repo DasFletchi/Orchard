@@ -75,35 +75,32 @@ Rectangle {
         anchors.margins: root.compactRail ? 8 : 10
         spacing: 14
 
-        // App wordmark
-        RowLayout {
+        // Official Apple Music wordmark (or Apple mark on narrow rail)
+        Item {
             Layout.fillWidth: true
-            Layout.leftMargin: root.compactRail ? 0 : 6
-            spacing: 8
+            Layout.leftMargin: root.compactRail ? 0 : 8
+            Layout.topMargin: 2
+            height: 24
 
-            Rectangle {
-                Layout.alignment: root.compactRail ? Qt.AlignHCenter : Qt.AlignVCenter
-                width: 22
-                height: 22
-                radius: 6
-                color: Theme.accent
-                VectorIcon {
-                    anchors.centerIn: parent
-                    width: 13
-                    height: 13
-                    filled: false
-                    strokeW: 2.0
-                    iconColor: Theme.text
-                    pathData: "M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"
-                }
+            Image {
+                visible: !root.compactRail
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: 102
+                height: 19
+                source: "qrc:/qml/assets/apple-music-logo.svg"
+                sourceSize: Qt.size(204, 38)
+                smooth: true
             }
 
-            Text {
-                visible: !root.compactRail
-                text: "Orchard"
-                color: Theme.text
-                font.pixelSize: 14
-                font.weight: Font.Bold
+            Image {
+                visible: root.compactRail
+                anchors.centerIn: parent
+                width: 16
+                height: 19
+                source: "qrc:/qml/assets/apple-mark.svg"
+                sourceSize: Qt.size(32, 38)
+                smooth: true
             }
         }
 
@@ -112,22 +109,6 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 3
 
-            Text {
-                visible: !root.compactRail
-                Layout.leftMargin: 10
-                Layout.bottomMargin: 2
-                text: "APPLE MUSIC"
-                color: Theme.textDim
-                font.pixelSize: 10
-                font.weight: Font.DemiBold
-                font.letterSpacing: 0.8
-            }
-
-            NavItem {
-                navId: "discover"
-                label: "Entdecken"
-                iconPath: "M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"
-            }
             NavItem {
                 navId: "library"
                 label: "Mediathek"
@@ -137,6 +118,11 @@ Rectangle {
                 navId: "songs"
                 label: "Alle Titel"
                 iconPath: "M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"
+            }
+            NavItem {
+                navId: "discover"
+                label: "Entdecken"
+                iconPath: "M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"
             }
         }
 

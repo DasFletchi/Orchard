@@ -14,7 +14,7 @@ Rectangle {
     signal toggleMiniPlayer()
     signal coverClicked()
 
-    height: compactMode ? 64 : 74
+    height: compactMode ? 66 : (app.vinylEnabled ? Math.max(82, app.vinylSize + 28) : 74)
     color: Theme.sidebar
 
     // Top hairline divider (plus slim seek progress on compact 1/8-screen mode)
@@ -118,30 +118,10 @@ Rectangle {
                     onClicked: app.previousTrack()
                 }
 
-                Rectangle {
-                    width: 32
-                    height: 32
-                    radius: 16
-                    color: playHov.hovered ? Theme.accent : Theme.text
-                    Behavior on color { ColorAnimation { duration: 100 } }
-
-                    VectorIcon {
-                        anchors.centerIn: parent
-                        anchors.horizontalCenterOffset: app.isPlaying ? 0 : 1
-                        width: 14
-                        height: 14
-                        filled: true
-                        iconColor: playHov.hovered ? Theme.text : Theme.bg
-                        pathData: app.isPlaying
-                            ? "M6 5h4v14H6z M14 5h4v14h-4z"
-                            : "M7 4l13 8-13 8z"
-                    }
-                    HoverHandler { id: playHov }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: app.togglePlayPause()
-                    }
+                VinylPlayButton {
+                    buttonSize: 32
+                    vinylSize: app.vinylSize
+                    onClicked: app.togglePlayPause()
                 }
 
                 IconButton {
@@ -320,27 +300,10 @@ Rectangle {
             onClicked: root.toggleEnjoyMode()
         }
 
-        Rectangle {
-            width: 30
-            height: 30
-            radius: 15
-            color: Theme.text
-            VectorIcon {
-                anchors.centerIn: parent
-                anchors.horizontalCenterOffset: app.isPlaying ? 0 : 1
-                width: 13
-                height: 13
-                filled: true
-                iconColor: Theme.bg
-                pathData: app.isPlaying
-                    ? "M6 5h4v14H6z M14 5h4v14h-4z"
-                    : "M7 4l13 8-13 8z"
-            }
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: app.togglePlayPause()
-            }
+        VinylPlayButton {
+            buttonSize: 30
+            vinylSize: Math.min(48, app.vinylSize)
+            onClicked: app.togglePlayPause()
         }
 
         IconButton {
