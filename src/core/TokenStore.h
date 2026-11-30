@@ -27,8 +27,9 @@ class TokenStore final : public QObject {
   void setMusicUserToken(const QString& token);
   void setStorefront(const QString& sf);
 
-  /// Fetches/refreshes the public MusicKit JWT from music.apple.com asynchronously or synchronously.
+  /// Fetches/refreshes the public MusicKit JWT from music.apple.com.
   bool refreshDeveloperTokenSync(QString* errorOut = nullptr);
+  void refreshDeveloperTokenAsync();
 
   /// Launches the standalone `orchard-auth` helper process to sign in via Apple ID.
   void launchInteractiveLogin();

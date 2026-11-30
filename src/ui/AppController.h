@@ -1,0 +1,207 @@
+#pragma once
+
+#include <QObject>
+#include <QString>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include "../audio/AudioPlayer.h"
+#include "../core/AppleMusicClient.h"
+
+namespace orchard {
+
+class DiscordRpc;
+class LocalCache;
+class MprisController;
+class TokenStore;
+
+/**
+ * Main QML-exposed state controller orchestrating authentication, catalog/library
+ * loading, playback queue, synced lyrics, KDE MPRIS2, and Discord Rich Presence.
+ */
+class AppController final : public QObject {
+  Q_OBJECT
+  Q_PROPERTY(bool signedIn READ signedIn NOTIFY authChanged)
+  Q_PROPERTY(bool hasWidevine READ hasWidevine CONSTANT)
+  Q_PROPERTY(QString storefront READ storefront NOTIFY authChanged)
+
+  Q_PROPERTY(QVariantList chartAlbums READ chartAlbums NOTIFY catalogChanged)
+  Q_PROPERTY(QVariantList chartPlaylists READ chartPlaylists NOTIFY catalogChanged)
+  Q_PROPERTY(QVariantList chartTracks READ chartTracks NOTIFY catalogChanged)
+  Q_PROPERTY(QVariantList recentLibrary READ recentLibrary NOTIFY libraryChanged)
+  Q_PROPERTY(QVariantList libraryAlbums READ libraryAlbums NOTIFY libraryChanged)
+  Q_PROPERTY(QVariantList librarySongs READ librarySongs NOTIFY libraryChanged)
+  Q_PROPERTY(QVariantList libraryPlaylists READ libraryPlaylists NOTIFY libraryChanged)
+  Q_PROPERTY(QVariantMap activeCollection READ activeCollection NOTIFY activeCollectionChanged)
+
+  Q_PROPERTY(QString searchQuery READ searchQuery NOTIFY searchChanged)
+  Q_PROPERTY(QVariantList searchTracks READ searchTracks NOTIFY searchChanged)
+  Q_PROPERTY(QVariantList searchAlbums READ searchAlbums NOTIFY searchChanged)
+  Q_PROPERTY(QVariantList searchPlaylists READ searchPlaylists NOTIFY searchChanged)
+
+  Q_PROPERTY(QVariantMap currentTrack READ currentTrack NOTIFY currentTrackChanged)
+  Q_PROPERTY(bool hasActiveTrack READ hasActiveTrack NOTIFY currentTrackChanged)
+  Q_PROPERTY(bool isPlaying READ isPlaying NOTIFY playbackStateChanged)
+  Q_PROPERTY(bool isPaused READ isPaused NOTIFY playbackStateChanged)
+  Q_PROPERTY(bool isLoading READ isLoading NOTIFY playbackStateChanged)
+  Q_PROPERTY(qint64 positionMs READ positionMs NOTIFY positionChanged)
+  Q_PROPERTY(qint64 durationMs READ durationMs NOTIFY durationChanged)
+  Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged)
+  Q_PROPERTY(QString qualityLabel READ qualityLabel NOTIFY qualityChanged)
+  Q_PROPERTY(bool shuffleMode READ shuffleMode WRITE setShuffleMode NOTIFY modesChanged)
+  Q_PROPERTY(bool repeatMode READ repeatMode WRITE setRepeatMode NOTIFY modesChanged)
+
+  Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
+  Q_PROPERTY(int queueIndex READ queueIndex NOTIFY queueChanged)
+
+  Q_PROPERTY(QVariantList lyrics READ lyrics NOTIFY lyricsChanged)
+  Q_PROPERTY(bool lyricsSynced READ lyricsSynced NOTIFY lyricsChanged)
+  Q_PROPERTY(int activeLyricIndex READ activeLyricIndex NOTIFY activeLyricIndexChanged)
+
+  Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
+  Q_PROPERTY(bool discordEnabled READ discordEnabled WRITE setDiscordEnabled NOTIFY discordConfigChanged)
+  Q_PROPERTY(QString discordClientId READ discordClientId WRITE setDiscordClientId NOTIFY discordConfigChanged)
+
+ public:
+  explicit AppController(QObject* parent = nullptr);
+  ~AppController() override;
+
+  bool signedIn() const;
+  bool hasWidevine() const;
+  QString storefront() const;
+
+  QVariantList chartAlbums() const { return chartAlbums_; }
+  QVariantList chartPlaylists() const { return chartPlaylists_; }
+  QVariantList chartTracks() const { return chartTracks_; }
+  QVariantList recentLibrary() const { return recentLibrary_; }
+  QVariantList libraryAlbums() const { return libraryAlbums_; }
+  QVariantList librarySongs() const { return librarySongs_; }
+  QVariantList libraryPlaylists() const { return libraryPlaylists_; }
+  QVariantMap activeCollection() const { return activeCollection_; }
+
+  QString searchQuery() const { return searchQuery_; }
+  QVariantList searchTracks() const { return searchTracks_; }
+  QVariantList searchAlbums() const { return searchAlbums_; }
+  QVariantList searchPlaylists() const { return searchPlaylists_; }
+
+  QVariantMap currentTrack() const { return currentTrack_; }
+  bool hasActiveTrack() const { return !currentTrack_.isEmpty(); }
+  bool isPlaying() const;
+  bool isPaused() const;
+  bool isLoading() const;
+  qint64 positionMs() const { return positionMs_; }
+  qint64 durationMs() const { return durationMs_; }
+  double volume() const;
+  QString qualityLabel() const;
+  bool shuffleMode() const { return shuffleMode_; }
+  bool repeatMode() const { return repeatMode_; }
+
+  QVariantList queue() const { return queue_; }
+  int queueIndex() const { return queueIndex_; }
+
+  QVariantList lyrics() const { return lyrics_; }
+  bool lyricsSynced() const { return lyricsSynced_; }
+  int activeLyricIndex() const { return activeLyricIndex_; }
+
+  QString statusMessage() const { return statusMessage_; }
+  bool discordEnabled() const;
+  QString discordClientId() const;
+
+  void setVolume(double v);
+  void setShuffleMode(bool shuffle);
+  void setRepeatMode(bool repeat);
+  void setDiscordEnabled(bool enabled);
+  void setDiscordClientId(const QString& id);
+
+ public slots:
+  void bootstrap();
+  void loginWithApple();
+  void setManualUserToken(const QString& token);
+  void signOut();
+  void refreshAll();
+
+  void openCollection(const QString& id, bool isPlaylist, bool isLibrary);
+  void search(const QString& query);
+
+  void playTrackFromList(const QVariantList& tracks, int index);
+  void playTrackMap(const QVariantMap& track);
+  void playCollection(const QVariantMap& collection, bool shuffle);
+  void addToQueue(const QVariantMap& track);
+  void removeFromQueue(int index);
+  void jumpToQueueIndex(int index);
+
+  void togglePlayPause();
+  void pause();
+  void resume();
+  void stop();
+  void nextTrack();
+  void previousTrack();
+  void seekMs(qint64 ms);
+
+  QString formatTime(qint64 ms) const;
+  void clearStatusMessage();
+
+ signals:
+  void authChanged();
+  void catalogChanged();
+  void libraryChanged();
+  void activeCollectionChanged();
+  void searchChanged();
+  void currentTrackChanged();
+  void playbackStateChanged();
+  void positionChanged();
+  void durationChanged();
+  void volumeChanged();
+  void qualityChanged();
+  void modesChanged();
+  void queueChanged();
+  void lyricsChanged();
+  void activeLyricIndexChanged();
+  void statusMessageChanged();
+  void discordConfigChanged();
+  void raiseRequested();
+  void quitRequested();
+
+ private:
+  void startQueueIndex(int idx);
+  void updateActiveLyric(qint64 posMs);
+  void showStatus(const QString& msg);
+  void syncDiscord();
+
+  TokenStore* tokens_ = nullptr;
+  LocalCache* cache_ = nullptr;
+  AppleMusicClient* api_ = nullptr;
+  AudioPlayer* player_ = nullptr;
+  MprisController* mpris_ = nullptr;
+  DiscordRpc* discord_ = nullptr;
+
+  QVariantList chartAlbums_;
+  QVariantList chartPlaylists_;
+  QVariantList chartTracks_;
+  QVariantList recentLibrary_;
+  QVariantList libraryAlbums_;
+  QVariantList librarySongs_;
+  QVariantList libraryPlaylists_;
+  QVariantMap activeCollection_;
+
+  QString searchQuery_;
+  QVariantList searchTracks_;
+  QVariantList searchAlbums_;
+  QVariantList searchPlaylists_;
+
+  QVariantMap currentTrack_;
+  QVariantList queue_;
+  int queueIndex_ = -1;
+  bool shuffleMode_ = false;
+  bool repeatMode_ = false;
+
+  qint64 positionMs_ = 0;
+  qint64 durationMs_ = 0;
+
+  QVariantList lyrics_;
+  bool lyricsSynced_ = false;
+  int activeLyricIndex_ = -1;
+  QString statusMessage_;
+};
+
+}  // namespace orchard

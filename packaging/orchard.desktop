@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Orchard
+GenericName=Apple Music Player
+Comment=Fast native Qt 6 Apple Music client for Linux
+Exec=orchard
+Icon=orchard
+Terminal=false
+Categories=AudioVideo;Audio;Music;Player;Qt;
+StartupWMClass=orchard
+X-KDE-Wayland-Interfaces=org.kde.plasma.shell

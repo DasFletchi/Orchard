@@ -1,0 +1,63 @@
+import QtQuick
+import "../theme"
+
+Item {
+    id: root
+    property real value: 0.0      // 0..1
+    property real barHeight: 4
+    property color fillColor: Theme.accent
+    property color trackColor: Theme.border
+    property bool showThumbOnHover: true
+
+    signal moved(real newValue)
+
+    implicitHeight: 18
+    implicitWidth: 180
+
+    property bool hovered: hoverHandler.hovered || dragArea.pressed
+    property real visualValue: dragArea.pressed
+        ? Math.max(0.0, Math.min(1.0, dragArea.mouseX / Math.max(1, width)))
+        : Math.max(0.0, Math.min(1.0, value))
+
+    Rectangle {
+        anchors.verticalCenter: parent.verticalCenter
+        width: parent.width
+        height: root.hovered ? root.barHeight + 2 : root.barHeight
+        radius: height / 2
+        color: root.trackColor
+        Behavior on height { NumberAnimation { duration: 100 } }
+
+        Rectangle {
+            width: parent.width * root.visualValue
+            height: parent.height
+            radius: parent.radius
+            color: root.fillColor
+        }
+    }
+
+    Rectangle {
+        visible: root.showThumbOnHover && root.hovered
+        width: 11
+        height: 11
+        radius: 6
+        color: Theme.text
+        anchors.verticalCenter: parent.verticalCenter
+        x: Math.max(0, Math.min(parent.width - width, parent.width * root.visualValue - width / 2))
+    }
+
+    HoverHandler { id: hoverHandler }
+
+    MouseArea {
+        id: dragArea
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: (mouse) => {
+            root.moved(Math.max(0.0, Math.min(1.0, mouse.x / Math.max(1, width))))
+        }
+        onReleased: (mouse) => {
+            if (pressed) {
+                root.moved(Math.max(0.0, Math.min(1.0, mouse.x / Math.max(1, width))))
+            }
+        }
+    }
+}

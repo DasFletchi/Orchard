@@ -10,6 +10,8 @@
 #include <thread>
 #include <vector>
 
+class QTimer;
+
 namespace orchard {
 
 class WidevineCdmHost;
@@ -99,6 +101,7 @@ class AudioPlayer final : public QObject {
   std::atomic<uint64_t> generation_{0};
   std::atomic<bool> cancelFlag_{false};
   std::thread worker_;
+  QTimer* pollTimer_ = nullptr;
 };
 
 }  // namespace orchard

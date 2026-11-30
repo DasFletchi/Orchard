@@ -89,10 +89,9 @@ AudioPlayer::AudioPlayer(QObject* parent)
     cdmReady_ = cdm_->initialize(libPath, cdmStorageDir_, &err);
   }
 
-  auto* timer = new QTimer(this);
-  timer->setInterval(120);
-  connect(timer, &QTimer::timeout, this, &AudioPlayer::pollBusAndPosition);
-  timer->start();
+  pollTimer_ = new QTimer(this);
+  pollTimer_->setInterval(120);
+  connect(pollTimer_, &QTimer::timeout, this, &AudioPlayer::pollBusAndPosition);
 }
 
 AudioPlayer::~AudioPlayer() {
@@ -117,6 +116,13 @@ void AudioPlayer::setCredentials(const QString& developerToken, const QString& m
 void AudioPlayer::setState(PlaybackState s) {
   if (state_ == s) return;
   state_ = s;
+  if (pollTimer_) {
+    if (s == PlaybackState::Playing || s == PlaybackState::Loading) {
+      if (!pollTimer_->isActive()) pollTimer_->start();
+    } else {
+      pollTimer_->stop();
+    }
+  }
   emit stateChanged(s);
 }
 

@@ -1,0 +1,536 @@
+#include "AppController.h"
+
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRandomGenerator>
+#include <QTimer>
+
+#include <algorithm>
+
+#include "../core/LocalCache.h"
+#include "../core/TokenStore.h"
+#include "../linux/DiscordRpc.h"
+#include "../linux/MprisController.h"
+
+namespace orchard {
+
+namespace {
+
+QVariantMap trackToMap(const TrackItem& t) {
+  QString hiResArt = t.artworkUrl;
+  hiResArt.replace(QStringLiteral("320x320"), QStringLiteral("900x900"));
+
+  return {
+      {QStringLiteral("id"), t.id},
+      {QStringLiteral("catalogId"), t.catalogId},
+      {QStringLiteral("isLibrary"), t.isLibrary},
+      {QStringLiteral("title"), t.title},
+      {QStringLiteral("artist"), t.artist},
+      {QStringLiteral("album"), t.album},
+      {QStringLiteral("albumId"), t.albumId},
+      {QStringLiteral("albumIsLibrary"), t.albumIsLibrary},
+      {QStringLiteral("artworkUrl"), t.artworkUrl},
+      {QStringLiteral("highResArtworkUrl"), hiResArt},
+      {QStringLiteral("bgColor"), t.bgColorHex},
+      {QStringLiteral("previewUrl"), t.previewUrl},
+      {QStringLiteral("durationMs"), t.durationMs},
+      {QStringLiteral("trackNumber"), t.trackNumber},
+      {QStringLiteral("hasLyrics"), t.hasLyrics},
+  };
+}
+
+QVariantMap collectionToMap(const CollectionItem& c) {
+  QVariantList trackList;
+  trackList.reserve(c.tracks.size());
+  for (const auto& t : c.tracks) {
+    trackList.push_back(trackToMap(t));
+  }
+  return {
+      {QStringLiteral("id"), c.id},
+      {QStringLiteral("catalogId"), c.catalogId},
+      {QStringLiteral("isLibrary"), c.isLibrary},
+      {QStringLiteral("isPlaylist"), c.isPlaylist},
+      {QStringLiteral("title"), c.title},
+      {QStringLiteral("subtitle"), c.subtitle},
+      {QStringLiteral("artworkUrl"), c.artworkUrl},
+      {QStringLiteral("bgColor"), c.bgColorHex},
+      {QStringLiteral("releaseYear"), c.releaseYear},
+      {QStringLiteral("genre"), c.genre},
+      {QStringLiteral("tracks"), trackList},
+  };
+}
+
+template <typename T, typename Fn>
+QVariantList toVariantList(const QVector<T>& items, Fn&& fn) {
+  QVariantList out;
+  out.reserve(items.size());
+  for (const auto& item : items) {
+    out.push_back(fn(item));
+  }
+  return out;
+}
+
+}  // namespace
+
+AppController::AppController(QObject* parent)
+    : QObject(parent),
+      tokens_(new TokenStore(this)),
+      cache_(new LocalCache()),
+      api_(new AppleMusicClient(tokens_, cache_, this)),
+      player_(new AudioPlayer(this)),
+      mpris_(new MprisController(this, this)),
+      discord_(new DiscordRpc(this)) {
+  cache_->open();
+  tokens_->loadFromDisk();
+
+  if (const auto cfgStr = cache_->get(QStringLiteral("settings:app"))) {
+    const QJsonObject cfg = QJsonDocument::fromJson(cfgStr->toUtf8()).object();
+    if (cfg.contains(QStringLiteral("volume"))) {
+      player_->setVolume(cfg.value(QStringLiteral("volume")).toDouble(0.85));
+    }
+    if (cfg.contains(QStringLiteral("discordEnabled"))) {
+      discord_->setEnabled(cfg.value(QStringLiteral("discordEnabled")).toBool(true));
+    }
+    if (cfg.contains(QStringLiteral("discordClientId"))) {
+      const QString cid = cfg.value(QStringLiteral("discordClientId")).toString();
+      if (!cid.isEmpty()) discord_->setClientId(cid);
+    }
+  }
+
+  connect(tokens_, &TokenStore::credentialsChanged, this, [this]() {
+    player_->setCredentials(tokens_->developerToken(), tokens_->musicUserToken());
+    emit authChanged();
+    refreshAll();
+  });
+  connect(tokens_, &TokenStore::loginFailed, this, &AppController::showStatus);
+
+  connect(api_, &AppleMusicClient::discoverChartsLoaded, this,
+          [this](const QVector<CollectionItem>& albums, const QVector<CollectionItem>& playlists,
+                 const QVector<TrackItem>& topTracks) {
+            chartAlbums_ = toVariantList(albums, [](const auto& a) { return collectionToMap(a); });
+            chartPlaylists_ =
+                toVariantList(playlists, [](const auto& p) { return collectionToMap(p); });
+            chartTracks_ = toVariantList(topTracks, [](const auto& t) { return trackToMap(t); });
+            emit catalogChanged();
+          });
+
+  connect(api_, &AppleMusicClient::libraryRecentlyAddedLoaded, this,
+          [this](const QVector<CollectionItem>& items) {
+            recentLibrary_ = toVariantList(items, [](const auto& c) { return collectionToMap(c); });
+            emit libraryChanged();
+          });
+
+  connect(api_, &AppleMusicClient::libraryAlbumsLoaded, this,
+          [this](const QVector<CollectionItem>& albums) {
+            libraryAlbums_ = toVariantList(albums, [](const auto& c) { return collectionToMap(c); });
+            emit libraryChanged();
+          });
+
+  connect(api_, &AppleMusicClient::librarySongsLoaded, this,
+          [this](const QVector<TrackItem>& songs) {
+            librarySongs_ = toVariantList(songs, [](const auto& t) { return trackToMap(t); });
+            emit libraryChanged();
+          });
+
+  connect(api_, &AppleMusicClient::libraryPlaylistsLoaded, this,
+          [this](const QVector<CollectionItem>& playlists) {
+            libraryPlaylists_ =
+                toVariantList(playlists, [](const auto& c) { return collectionToMap(c); });
+            emit libraryChanged();
+          });
+
+  connect(api_, &AppleMusicClient::collectionDetailLoaded, this,
+          [this](const CollectionItem& col) {
+            activeCollection_ = collectionToMap(col);
+            emit activeCollectionChanged();
+          });
+
+  connect(api_, &AppleMusicClient::searchResultsLoaded, this,
+          [this](const QString& q, const SearchResults& res) {
+            if (q != searchQuery_) return;
+            searchTracks_ = toVariantList(res.tracks, [](const auto& t) { return trackToMap(t); });
+            searchAlbums_ =
+                toVariantList(res.albums, [](const auto& a) { return collectionToMap(a); });
+            searchPlaylists_ =
+                toVariantList(res.playlists, [](const auto& p) { return collectionToMap(p); });
+            emit searchChanged();
+          });
+
+  connect(api_, &AppleMusicClient::lyricsLoaded, this,
+          [this](const QString& trackId, const QVector<LyricLine>& lines, bool isSynced) {
+            const QString curCat = currentTrack_.value(QStringLiteral("catalogId")).toString();
+            if (trackId != curCat && !curCat.isEmpty()) return;
+
+            QVariantList list;
+            list.reserve(lines.size());
+            for (const auto& l : lines) {
+              list.push_back(QVariantMap{
+                  {QStringLiteral("startMs"), l.startMs},
+                  {QStringLiteral("endMs"), l.endMs},
+                  {QStringLiteral("text"), l.text},
+              });
+            }
+            lyrics_ = std::move(list);
+            lyricsSynced_ = isSynced;
+            activeLyricIndex_ = -1;
+            emit lyricsChanged();
+            updateActiveLyric(positionMs_);
+          });
+
+  connect(api_, &AppleMusicClient::sessionInvalidated, this, [this]() {
+    showStatus(QStringLiteral("Apple-Session abgelaufen — bitte neu anmelden."));
+  });
+  connect(api_, &AppleMusicClient::requestFailed, this, &AppController::showStatus);
+
+  connect(player_, &AudioPlayer::stateChanged, this, [this](AudioPlayer::PlaybackState) {
+    emit playbackStateChanged();
+    mpris_->notifyPlaybackStateChanged();
+    syncDiscord();
+  });
+
+  connect(player_, &AudioPlayer::positionChanged, this, [this](qint64 posMs) {
+    positionMs_ = posMs;
+    emit positionChanged();
+    updateActiveLyric(posMs);
+  });
+
+  connect(player_, &AudioPlayer::durationChanged, this, [this](qint64 durMs) {
+    if (durMs > 0) {
+      durationMs_ = durMs;
+      emit durationChanged();
+      mpris_->notifyTrackChanged();
+      syncDiscord();
+    }
+  });
+
+  connect(player_, &AudioPlayer::qualityChanged, this, &AppController::qualityChanged);
+
+  connect(player_, &AudioPlayer::trackFinished, this, [this]() {
+    if (repeatMode_ && queueIndex_ >= 0) {
+      startQueueIndex(queueIndex_);
+      return;
+    }
+    nextTrack();
+  });
+
+  connect(player_, &AudioPlayer::errorOccurred, this, &AppController::showStatus);
+}
+
+AppController::~AppController() {
+  QJsonObject cfg;
+  cfg[QStringLiteral("volume")] = player_->volume();
+  cfg[QStringLiteral("discordEnabled")] = discord_->isEnabled();
+  cfg[QStringLiteral("discordClientId")] = discord_->clientId();
+  cache_->put(QStringLiteral("settings:app"),
+              QString::fromUtf8(QJsonDocument(cfg).toJson(QJsonDocument::Compact)));
+  delete cache_;
+  cache_ = nullptr;
+}
+
+bool AppController::signedIn() const { return tokens_->isSignedIn(); }
+bool AppController::hasWidevine() const { return player_->hasWidevineCdm(); }
+QString AppController::storefront() const { return tokens_->storefront(); }
+bool AppController::isPlaying() const {
+  return player_->state() == AudioPlayer::PlaybackState::Playing;
+}
+bool AppController::isPaused() const {
+  return player_->state() == AudioPlayer::PlaybackState::Paused;
+}
+bool AppController::isLoading() const {
+  return player_->state() == AudioPlayer::PlaybackState::Loading;
+}
+double AppController::volume() const { return player_->volume(); }
+QString AppController::qualityLabel() const { return player_->qualityLabel(); }
+bool AppController::discordEnabled() const { return discord_->isEnabled(); }
+QString AppController::discordClientId() const { return discord_->clientId(); }
+
+void AppController::setVolume(double v) {
+  player_->setVolume(v);
+  emit volumeChanged();
+}
+
+void AppController::setShuffleMode(bool shuffle) {
+  if (shuffleMode_ == shuffle) return;
+  shuffleMode_ = shuffle;
+  emit modesChanged();
+}
+
+void AppController::setRepeatMode(bool repeat) {
+  if (repeatMode_ == repeat) return;
+  repeatMode_ = repeat;
+  emit modesChanged();
+}
+
+void AppController::setDiscordEnabled(bool enabled) {
+  discord_->setEnabled(enabled);
+  emit discordConfigChanged();
+  syncDiscord();
+}
+
+void AppController::setDiscordClientId(const QString& id) {
+  discord_->setClientId(id);
+  emit discordConfigChanged();
+  syncDiscord();
+}
+
+void AppController::bootstrap() {
+  if (tokens_->developerToken().isEmpty()) {
+    tokens_->refreshDeveloperTokenAsync();
+  } else {
+    player_->setCredentials(tokens_->developerToken(), tokens_->musicUserToken());
+    emit authChanged();
+    refreshAll();
+    // Refresh the public web developer token quietly in case cached JWT rotated.
+    tokens_->refreshDeveloperTokenAsync();
+  }
+}
+
+void AppController::loginWithApple() { tokens_->launchInteractiveLogin(); }
+
+void AppController::setManualUserToken(const QString& token) {
+  if (token.trimmed().isEmpty()) return;
+  tokens_->setMusicUserToken(token);
+}
+
+void AppController::signOut() {
+  player_->stop();
+  tokens_->clearUserSession();
+  recentLibrary_.clear();
+  libraryAlbums_.clear();
+  librarySongs_.clear();
+  libraryPlaylists_.clear();
+  emit libraryChanged();
+}
+
+void AppController::refreshAll() {
+  if (tokens_->developerToken().isEmpty()) return;
+  api_->fetchDiscoverCharts();
+  if (tokens_->isSignedIn()) {
+    api_->fetchStorefront();
+    api_->fetchLibraryRecentlyAdded();
+    api_->fetchLibraryAlbums();
+    api_->fetchLibrarySongs();
+    api_->fetchLibraryPlaylists();
+  }
+}
+
+void AppController::openCollection(const QString& id, bool isPlaylist, bool isLibrary) {
+  api_->fetchCollectionDetail(id, isPlaylist, isLibrary);
+}
+
+void AppController::search(const QString& query) {
+  searchQuery_ = query.trimmed();
+  if (searchQuery_.isEmpty()) {
+    searchTracks_.clear();
+    searchAlbums_.clear();
+    searchPlaylists_.clear();
+    emit searchChanged();
+    return;
+  }
+
+  // Instant local match over cached library songs while catalog search loads.
+  QVariantList localHits;
+  const QString lower = searchQuery_.toLower();
+  for (const auto& v : librarySongs_) {
+    const QVariantMap m = v.toMap();
+    if (m.value(QStringLiteral("title")).toString().toLower().contains(lower) ||
+        m.value(QStringLiteral("artist")).toString().toLower().contains(lower)) {
+      localHits.push_back(m);
+      if (localHits.size() >= 10) break;
+    }
+  }
+  searchTracks_ = localHits;
+  emit searchChanged();
+  api_->searchCatalog(searchQuery_);
+}
+
+void AppController::playTrackFromList(const QVariantList& tracks, int index) {
+  if (tracks.isEmpty() || index < 0 || index >= tracks.size()) return;
+  queue_ = tracks;
+  emit queueChanged();
+  startQueueIndex(index);
+}
+
+void AppController::playTrackMap(const QVariantMap& track) {
+  if (track.isEmpty()) return;
+  queue_ = {track};
+  emit queueChanged();
+  startQueueIndex(0);
+}
+
+void AppController::playCollection(const QVariantMap& collection, bool shuffle) {
+  const QVariantList tracks = collection.value(QStringLiteral("tracks")).toList();
+  if (tracks.isEmpty()) return;
+  setShuffleMode(shuffle);
+  int startIdx = 0;
+  if (shuffle && tracks.size() > 1) {
+    startIdx = QRandomGenerator::global()->bounded(tracks.size());
+  }
+  playTrackFromList(tracks, startIdx);
+}
+
+void AppController::addToQueue(const QVariantMap& track) {
+  if (track.isEmpty()) return;
+  queue_.push_back(track);
+  emit queueChanged();
+  if (queueIndex_ < 0) startQueueIndex(0);
+}
+
+void AppController::removeFromQueue(int index) {
+  if (index < 0 || index >= queue_.size()) return;
+  queue_.removeAt(index);
+  if (index < queueIndex_) {
+    --queueIndex_;
+  } else if (index == queueIndex_) {
+    if (queue_.isEmpty()) {
+      queueIndex_ = -1;
+      stop();
+    } else {
+      startQueueIndex(std::min(queueIndex_, static_cast<int>(queue_.size()) - 1));
+    }
+  }
+  emit queueChanged();
+}
+
+void AppController::jumpToQueueIndex(int index) {
+  if (index >= 0 && index < queue_.size()) {
+    startQueueIndex(index);
+  }
+}
+
+void AppController::startQueueIndex(int idx) {
+  if (idx < 0 || idx >= queue_.size()) return;
+  queueIndex_ = idx;
+  currentTrack_ = queue_.at(idx).toMap();
+  positionMs_ = 0;
+  durationMs_ = currentTrack_.value(QStringLiteral("durationMs")).toLongLong();
+  lyrics_.clear();
+  lyricsSynced_ = false;
+  activeLyricIndex_ = -1;
+
+  emit queueChanged();
+  emit currentTrackChanged();
+  emit positionChanged();
+  emit durationChanged();
+  emit lyricsChanged();
+  emit activeLyricIndexChanged();
+
+  const QString id = currentTrack_.value(QStringLiteral("id")).toString();
+  const QString catId = currentTrack_.value(QStringLiteral("catalogId")).toString();
+  const bool isLib = currentTrack_.value(QStringLiteral("isLibrary")).toBool();
+  const QString preview = currentTrack_.value(QStringLiteral("previewUrl")).toString();
+
+  player_->playAppleTrack(id, catId, isLib, preview);
+  api_->fetchLyrics(catId);
+  mpris_->notifyTrackChanged();
+  syncDiscord();
+}
+
+void AppController::togglePlayPause() {
+  if (!hasActiveTrack() && !queue_.isEmpty()) {
+    startQueueIndex(0);
+    return;
+  }
+  player_->togglePlayPause();
+}
+
+void AppController::pause() { player_->pause(); }
+void AppController::resume() { player_->resume(); }
+void AppController::stop() { player_->stop(); }
+
+void AppController::nextTrack() {
+  if (queue_.isEmpty()) return;
+  if (shuffleMode_ && queue_.size() > 1) {
+    int next = queueIndex_;
+    while (next == queueIndex_) {
+      next = QRandomGenerator::global()->bounded(queue_.size());
+    }
+    startQueueIndex(next);
+    return;
+  }
+  if (queueIndex_ + 1 < queue_.size()) {
+    startQueueIndex(queueIndex_ + 1);
+  } else if (repeatMode_) {
+    startQueueIndex(0);
+  } else {
+    player_->stop();
+  }
+}
+
+void AppController::previousTrack() {
+  if (queue_.isEmpty()) return;
+  if (positionMs_ > 3500) {
+    seekMs(0);
+    return;
+  }
+  if (queueIndex_ > 0) {
+    startQueueIndex(queueIndex_ - 1);
+  } else if (repeatMode_) {
+    startQueueIndex(static_cast<int>(queue_.size()) - 1);
+  } else {
+    seekMs(0);
+  }
+}
+
+void AppController::seekMs(qint64 ms) {
+  player_->seekMs(ms);
+  mpris_->notifySeeked(ms);
+  syncDiscord();
+}
+
+void AppController::updateActiveLyric(qint64 posMs) {
+  if (!lyricsSynced_ || lyrics_.isEmpty()) return;
+  int found = -1;
+  for (int i = 0; i < lyrics_.size(); ++i) {
+    const qint64 st = lyrics_.at(i).toMap().value(QStringLiteral("startMs")).toLongLong();
+    if (st <= posMs + 150) {
+      found = i;
+    } else {
+      break;
+    }
+  }
+  if (found != activeLyricIndex_) {
+    activeLyricIndex_ = found;
+    emit activeLyricIndexChanged();
+  }
+}
+
+QString AppController::formatTime(qint64 ms) const {
+  if (ms < 0) ms = 0;
+  const qint64 totalSec = ms / 1000;
+  const qint64 mins = totalSec / 60;
+  const qint64 secs = totalSec % 60;
+  return QStringLiteral("%1:%2").arg(mins).arg(secs, 2, 10, QLatin1Char('0'));
+}
+
+void AppController::showStatus(const QString& msg) {
+  statusMessage_ = msg;
+  emit statusMessageChanged();
+  QTimer::singleShot(4500, this, [this, msg]() {
+    if (statusMessage_ == msg) {
+      clearStatusMessage();
+    }
+  });
+}
+
+void AppController::clearStatusMessage() {
+  if (!statusMessage_.isEmpty()) {
+    statusMessage_.clear();
+    emit statusMessageChanged();
+  }
+}
+
+void AppController::syncDiscord() {
+  if (!hasActiveTrack()) {
+    discord_->clearActivity();
+    return;
+  }
+  discord_->updateListening(
+      currentTrack_.value(QStringLiteral("title")).toString(),
+      currentTrack_.value(QStringLiteral("artist")).toString(),
+      currentTrack_.value(QStringLiteral("album")).toString(),
+      currentTrack_.value(QStringLiteral("artworkUrl")).toString(),
+      positionMs_, durationMs_, isPlaying());
+}
+
+}  // namespace orchard

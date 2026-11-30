@@ -6,9 +6,13 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMetaObject>
+#include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
+
+#include <thread>
 
 #include "HttpClient.h"
 
@@ -68,11 +72,13 @@ void TokenStore::setStorefront(const QString& sf) {
   }
 }
 
-bool TokenStore::refreshDeveloperTokenSync(QString* errorOut) {
+namespace {
+
+QString fetchPublicDeveloperToken(QString* errorOut) {
   const HttpResponse home = HttpClient::get("https://music.apple.com");
   if (!home.ok()) {
     if (errorOut) *errorOut = QStringLiteral("music.apple.com nicht erreichbar");
-    return false;
+    return {};
   }
 
   const QString html = QString::fromUtf8(
@@ -82,14 +88,14 @@ bool TokenStore::refreshDeveloperTokenSync(QString* errorOut) {
   const auto scriptMatch = scriptRe.match(html);
   if (!scriptMatch.hasMatch()) {
     if (errorOut) *errorOut = QStringLiteral("Konnte Apple-JS-Bundle nicht ermitteln");
-    return false;
+    return {};
   }
 
   const std::string jsUrl = "https://music.apple.com/" + scriptMatch.captured(1).toStdString();
   const HttpResponse jsResp = HttpClient::get(jsUrl);
   if (!jsResp.ok()) {
     if (errorOut) *errorOut = QStringLiteral("Fehler beim Laden des Apple-JS-Bundles");
-    return false;
+    return {};
   }
 
   const QString jsText = QString::fromUtf8(
@@ -99,13 +105,43 @@ bool TokenStore::refreshDeveloperTokenSync(QString* errorOut) {
   const auto jwtMatch = jwtRe.match(jsText);
   if (!jwtMatch.hasMatch()) {
     if (errorOut) *errorOut = QStringLiteral("Kein MusicKit-Developer-Token gefunden");
-    return false;
+    return {};
   }
+  return jwtMatch.captured(1);
+}
 
-  developerToken_ = jwtMatch.captured(1);
+}  // namespace
+
+bool TokenStore::refreshDeveloperTokenSync(QString* errorOut) {
+  const QString tok = fetchPublicDeveloperToken(errorOut);
+  if (tok.isEmpty()) return false;
+  developerToken_ = tok;
   saveToDisk();
   emit credentialsChanged();
   return true;
+}
+
+void TokenStore::refreshDeveloperTokenAsync() {
+  QPointer<TokenStore> self(this);
+  std::thread([self]() {
+    QString err;
+    const QString tok = fetchPublicDeveloperToken(&err);
+    if (!QCoreApplication::instance()) return;
+    QMetaObject::invokeMethod(
+        QCoreApplication::instance(),
+        [self, tok, err]() {
+          if (!self) return;
+          if (!tok.isEmpty()) {
+            const bool changed = (tok != self->developerToken_);
+            self->developerToken_ = tok;
+            self->saveToDisk();
+            if (changed) emit self->credentialsChanged();
+          } else if (!err.isEmpty()) {
+            emit self->loginFailed(err);
+          }
+        },
+        Qt::QueuedConnection);
+  }).detach();
 }
 
 QString TokenStore::findAuthHelperBinary() {

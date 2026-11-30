@@ -1,0 +1,22 @@
+pkgname=orchard-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Fast native Qt 6 / QML Apple Music client for Arch Linux and KDE Plasma"
+arch=('x86_64')
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'qt6-webengine' 'gstreamer' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-plugin-pipewire' 'curl' 'sqlite')
+makedepends=('git' 'qt6-tools')
+
+build() {
+  mkdir -p build
+  cd build
+  qmake6 ../Orchard.pro
+  make -j"$(nproc)"
+}
+
+package() {
+  install -Dm755 build/bin/orchard "$pkgdir/usr/bin/orchard"
+  install -Dm755 build/bin/orchard-auth "$pkgdir/usr/bin/orchard-auth"
+  install -Dm644 packaging/orchard.desktop "$pkgdir/usr/share/applications/orchard.desktop"
+  install -Dm644 packaging/orchard.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/orchard.svg"
+}
