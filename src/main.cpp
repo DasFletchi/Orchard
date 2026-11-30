@@ -1,4 +1,5 @@
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -12,6 +13,7 @@ int main(int argc, char* argv[]) {
   app.setApplicationName(QStringLiteral("orchard"));
   app.setApplicationDisplayName(QStringLiteral("Orchard"));
   app.setDesktopFileName(QStringLiteral("orchard"));
+  app.setWindowIcon(QIcon(QStringLiteral(":/qml/assets/apple-music-icon.svg")));
 
   // Prevent Qt from injecting default Breeze/Fusion widget styling onto custom QML primitives.
   QQuickStyle::setStyle(QStringLiteral("Basic"));

@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/qml">
         <file>Main.qml</file>
+        <file>assets/apple-music-icon.svg</file>
         <file>assets/apple-music-logo.svg</file>
         <file>assets/apple-mark.svg</file>
         <file>theme/qmldir</file>
