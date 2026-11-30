@@ -89,11 +89,12 @@ Rectangle {
                 color: Theme.accent
                 VectorIcon {
                     anchors.centerIn: parent
-                    width: 12
-                    height: 12
-                    filled: true
+                    width: 13
+                    height: 13
+                    filled: false
+                    strokeW: 2.0
                     iconColor: Theme.text
-                    pathData: "M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"
+                    pathData: "M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"
                 }
             }
 

@@ -6,7 +6,6 @@
     </linearGradient>
   </defs>
   <rect width="128" height="128" rx="28" fill="url(#bg)"/>
-  <path d="M52 84V37l42-8v41" fill="none" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="42" cy="86" r="12" fill="#FFFFFF"/>
-  <circle cx="84" cy="76" r="12" fill="#FFFFFF"/>
+  <!-- Mathematically centered note glyph: x=[32.5..95.5] (center 64.0), y=[28.5..99.5] (center 64.0) -->
+  <path d="M48.5 39.2 Q48.5 36.8 50.8 36.3 L93.2 28.5 Q95.5 28.1 95.5 30.4 L95.5 79 A11.5 11.5 0 1 1 88.5 68.4 L88.5 42.4 L55.5 48.5 L55.5 88 A11.5 11.5 0 1 1 48.5 77.4 Z" fill="#FFFFFF"/>
 </svg>
