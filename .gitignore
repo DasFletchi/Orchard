@@ -1,0 +1,13 @@
+build/
+*.o
+*.moc
+moc_*
+qrc_*
+*.pro.user
+.qmake.stash
+orchard
+orchard-auth
+orchard-poc
+*.log
+.cache/
+*.wvd
