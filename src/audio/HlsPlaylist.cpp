@@ -1,0 +1,190 @@
+#include "HlsPlaylist.h"
+
+#include <QByteArray>
+#include <QUrl>
+
+#include <algorithm>
+#include <sstream>
+
+namespace orchard {
+
+namespace {
+
+std::string trim(std::string s) {
+  while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t'))
+    s.pop_back();
+  size_t i = 0;
+  while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
+  return s.substr(i);
+}
+
+std::string extractAttr(const std::string& line, const std::string& key) {
+  const std::string needle = key + "=";
+  size_t pos = line.find(needle);
+  while (pos != std::string::npos) {
+    if (pos == 0 || line[pos - 1] == ',' || line[pos - 1] == ':' || line[pos - 1] == ' ') break;
+    pos = line.find(needle, pos + 1);
+  }
+  if (pos == std::string::npos) return {};
+  pos += needle.size();
+  if (pos < line.size() && line[pos] == '"') {
+    ++pos;
+    const size_t end = line.find('"', pos);
+    return end == std::string::npos ? line.substr(pos) : line.substr(pos, end - pos);
+  }
+  const size_t end = line.find(',', pos);
+  return end == std::string::npos ? line.substr(pos) : line.substr(pos, end - pos);
+}
+
+bool parseByteRange(const std::string& val, uint64_t& lastEnd, uint64_t* offset, uint64_t* len) {
+  const size_t at = val.find('@');
+  if (at == std::string::npos) {
+    *len = std::stoull(val);
+    *offset = lastEnd;
+  } else {
+    *len = std::stoull(val.substr(0, at));
+    *offset = std::stoull(val.substr(at + 1));
+  }
+  lastEnd = *offset + *len;
+  return true;
+}
+
+std::vector<uint8_t> decodeWidevineKeyUri(const std::string& uri) {
+  // Apple Music either embeds `data:text/plain;base64,<pssh_or_kid>` or `skd://<base64_kid>`.
+  const size_t b64Pos = uri.find("base64,");
+  std::string b64;
+  if (b64Pos != std::string::npos) {
+    b64 = uri.substr(b64Pos + 7);
+  } else if (uri.rfind("skd://", 0) == 0) {
+    b64 = uri.substr(6);
+  } else {
+    return {};
+  }
+
+  const QByteArray raw = QByteArray::fromBase64(QByteArray::fromStdString(b64));
+  if (raw.size() >= 32 && raw.mid(4, 4) == "pssh") {
+    return std::vector<uint8_t>(reinterpret_cast<const uint8_t*>(raw.constData()),
+                                reinterpret_cast<const uint8_t*>(raw.constData()) + raw.size());
+  }
+  if (raw.size() == 16) {
+    // Wrap 16-byte KID in the exact 52-byte Widevine PSSH structure used by MusicKit.
+    std::vector<uint8_t> pssh = {
+        0x00, 0x00, 0x00, 0x34, 'p',  's',  's',  'h',  0x00, 0x00, 0x00, 0x00, 0xed,
+        0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce, 0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d,
+        0x21, 0xed, 0x00, 0x00, 0x00, 0x14, 0x08, 0x01, 0x12, 0x10};
+    pssh.insert(pssh.end(), reinterpret_cast<const uint8_t*>(raw.constData()),
+                reinterpret_cast<const uint8_t*>(raw.constData()) + 16);
+    return pssh;
+  }
+  return {};
+}
+
+}  // namespace
+
+std::string HlsPlaylist::resolveUrl(const std::string& baseUrl, const std::string& ref) {
+  const QUrl base(QString::fromStdString(baseUrl));
+  return base.resolved(QUrl(QString::fromStdString(ref))).toString().toStdString();
+}
+
+std::string HlsPlaylist::selectBestVariantUrl(const std::string& m3u8Text,
+                                              const std::string& baseUrl) {
+  std::istringstream ss(m3u8Text);
+  std::string line;
+  int bestBandwidth = -1;
+  std::string bestUrl;
+
+  bool expectUrl = false;
+  int currentBandwidth = 0;
+
+  while (std::getline(ss, line)) {
+    line = trim(line);
+    if (line.empty()) continue;
+
+    if (line.rfind("#EXT-X-STREAM-INF:", 0) == 0) {
+      const std::string bw = extractAttr(line, "BANDWIDTH");
+      const std::string codecs = extractAttr(line, "CODECS");
+      currentBandwidth = bw.empty() ? 0 : std::stoi(bw);
+      // Prefer standard AAC (`mp4a`) over video/ac-3 when selecting stereo audio variants.
+      if (codecs.find("avc1") != std::string::npos || codecs.find("hvc1") != std::string::npos) {
+        currentBandwidth = 1;
+      }
+      expectUrl = true;
+    } else if (line.rfind("#EXT-X-MEDIA:", 0) == 0) {
+      const std::string type = extractAttr(line, "TYPE");
+      const std::string uri = extractAttr(line, "URI");
+      if (type == "AUDIO" && !uri.empty() && bestUrl.empty()) {
+        bestUrl = resolveUrl(baseUrl, uri);
+      }
+    } else if (line[0] != '#' && expectUrl) {
+      if (currentBandwidth >= bestBandwidth) {
+        bestBandwidth = currentBandwidth;
+        bestUrl = resolveUrl(baseUrl, line);
+      }
+      expectUrl = false;
+    }
+  }
+  return bestUrl;
+}
+
+HlsMediaPlaylist HlsPlaylist::parseMediaPlaylist(const std::string& m3u8Text,
+                                                 const std::string& baseUrl) {
+  HlsMediaPlaylist out;
+  std::istringstream ss(m3u8Text);
+  std::string line;
+
+  double pendingDur = 0.0;
+  bool pendingRange = false;
+  uint64_t pendingOffset = 0;
+  uint64_t pendingLen = 0;
+  uint64_t lastSegEnd = 0;
+  uint64_t lastInitEnd = 0;
+
+  while (std::getline(ss, line)) {
+    line = trim(line);
+    if (line.empty()) continue;
+
+    if (line.rfind("#EXT-X-MAP:", 0) == 0) {
+      const std::string uri = extractAttr(line, "URI");
+      if (!uri.empty()) {
+        out.initUrl = resolveUrl(baseUrl, uri);
+      }
+      const std::string br = extractAttr(line, "BYTERANGE");
+      if (!br.empty()) {
+        out.initHasByteRange = parseByteRange(br, lastInitEnd, &out.initByteOffset, &out.initByteLength);
+      }
+    } else if (line.rfind("#EXT-X-KEY:", 0) == 0) {
+      const std::string fmt = extractAttr(line, "KEYFORMAT");
+      const std::string uri = extractAttr(line, "URI");
+      if (fmt.find("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed") != std::string::npos ||
+          fmt.find("widevine") != std::string::npos) {
+        HlsKeyInfo k;
+        k.keyFormat = fmt;
+        k.uri = uri;
+        k.psshBox = decodeWidevineKeyUri(uri);
+        out.widevineKeys.push_back(std::move(k));
+      }
+    } else if (line.rfind("#EXTINF:", 0) == 0) {
+      const size_t comma = line.find(',');
+      const std::string num =
+          comma == std::string::npos ? line.substr(8) : line.substr(8, comma - 8);
+      if (!num.empty()) pendingDur = std::stod(num);
+    } else if (line.rfind("#EXT-X-BYTERANGE:", 0) == 0) {
+      pendingRange = parseByteRange(line.substr(17), lastSegEnd, &pendingOffset, &pendingLen);
+    } else if (line[0] != '#') {
+      HlsSegment seg;
+      seg.url = resolveUrl(baseUrl, line);
+      seg.durationSec = pendingDur;
+      seg.hasByteRange = pendingRange;
+      seg.byteOffset = pendingOffset;
+      seg.byteLength = pendingLen;
+      out.totalDurationSec += pendingDur;
+      out.segments.push_back(std::move(seg));
+
+      pendingDur = 0.0;
+      pendingRange = false;
+    }
+  }
+  return out;
+}
+
+}  // namespace orchard

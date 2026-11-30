@@ -1,0 +1,104 @@
+#pragma once
+
+#include <QObject>
+#include <QString>
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+namespace orchard {
+
+class WidevineCdmHost;
+
+/**
+ * Native Apple Music audio engine combining Widevine CDM decryption and
+ * a GStreamer -> PipeWire playback pipeline (`appsrc -> aacparse -> avdec_aac -> pipewiresink`).
+ */
+class AudioPlayer final : public QObject {
+  Q_OBJECT
+
+ public:
+  enum class PlaybackState { Stopped, Loading, Playing, Paused };
+  Q_ENUM(PlaybackState)
+
+  explicit AudioPlayer(QObject* parent = nullptr);
+  ~AudioPlayer() override;
+
+  void setCredentials(const QString& developerToken, const QString& musicUserToken);
+
+  /// Plays an Apple Music song (full DRM track when signed in) or a direct unencrypted preview URL.
+  void playAppleTrack(const QString& songId,
+                      const QString& catalogId,
+                      bool isLibraryItem,
+                      const QString& fallbackPreviewUrl = {});
+
+  void playDirectUrl(const QString& url);
+  void pause();
+  void resume();
+  void togglePlayPause();
+  void stop();
+  void seekMs(qint64 positionMs);
+  void setVolume(double volume01);
+
+  PlaybackState state() const { return state_; }
+  qint64 positionMs() const;
+  qint64 durationMs() const { return durationMs_; }
+  double volume() const { return volume_; }
+  QString qualityLabel() const { return qualityLabel_; }
+  bool hasWidevineCdm() const;
+
+ signals:
+  void stateChanged(orchard::AudioPlayer::PlaybackState state);
+  void positionChanged(qint64 positionMs);
+  void durationChanged(qint64 durationMs);
+  void qualityChanged(const QString& quality);
+  void trackFinished();
+  void errorOccurred(const QString& message);
+
+ private:
+  struct TrackSession;
+
+  void startWorker(std::function<void(uint64_t gen, const std::atomic<bool>& cancel)> task);
+  void cancelWorker();
+  void setState(PlaybackState s);
+  bool setupAacPipeline(const std::vector<uint8_t>& audioSpecificConfig,
+                        uint32_t sampleRate,
+                        uint16_t channels);
+  bool setupUriPipeline(const QString& uri);
+  void teardownPipeline();
+  void pollBusAndPosition();
+  void pushFramesForSegmentRange(std::shared_ptr<TrackSession> session,
+                                 size_t startSeg,
+                                 uint64_t seekPtsNs,
+                                 uint64_t gen,
+                                 const std::atomic<bool>& cancel);
+
+  QString developerToken_;
+  QString musicUserToken_;
+  PlaybackState state_ = PlaybackState::Stopped;
+  qint64 durationMs_ = 0;
+  std::atomic<qint64> seekBaseMs_{0};
+  double volume_ = 0.85;
+  QString qualityLabel_ = QStringLiteral("AAC 256");
+
+  std::unique_ptr<WidevineCdmHost> cdm_;
+  std::string cdmStorageDir_;
+  bool cdmReady_ = false;
+
+  std::mutex sessionMutex_;
+  std::shared_ptr<TrackSession> activeSession_;
+
+  struct GstHandles;
+  std::unique_ptr<GstHandles> gst_;
+  std::mutex gstMutex_;
+
+  std::atomic<uint64_t> generation_{0};
+  std::atomic<bool> cancelFlag_{false};
+  std::thread worker_;
+};
+
+}  // namespace orchard

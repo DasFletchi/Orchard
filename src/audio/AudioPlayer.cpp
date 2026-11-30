@@ -1,0 +1,745 @@
+#include "AudioPlayer.h"
+
+#include <QByteArray>
+#include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMetaObject>
+#include <QStandardPaths>
+#include <QTimer>
+
+#include <gst/app/gstappsrc.h>
+#include <gst/gst.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+
+#include "../core/HttpClient.h"
+#include "HlsPlaylist.h"
+#include "Mp4Decryptor.h"
+#include "WidevineCdmHost.h"
+
+namespace orchard {
+
+struct AudioPlayer::TrackSession {
+  std::string cdmSessionId;
+  HlsMediaPlaylist playlist;
+  Mp4InitInfo initInfo;
+  std::vector<double> segmentStartSec;
+  std::vector<std::vector<DecryptedAudioFrame>> decodedSegments;
+  std::mutex segMutex;
+};
+
+struct AudioPlayer::GstHandles {
+  GstElement* pipeline = nullptr;
+  GstElement* appsrc = nullptr;
+  GstElement* volume = nullptr;
+  bool isUriMode = false;
+};
+
+namespace {
+
+void ensureGstInit() {
+  static bool initialized = [] {
+    gst_init(nullptr, nullptr);
+    return true;
+  }();
+  (void)initialized;
+}
+
+GstElement* createPreferredAudioSink() {
+  GstElement* sink = gst_element_factory_make("pipewiresink", "orchard-sink");
+  if (sink) {
+    g_object_set(sink, "client-name", "Orchard", nullptr);
+    return sink;
+  }
+  return gst_element_factory_make("autoaudiosink", "orchard-sink");
+}
+
+HttpClient::HeaderList buildAppleHeaders(const QString& devToken, const QString& userToken) {
+  return {
+      {"Authorization", "Bearer " + devToken.toStdString()},
+      {"X-Apple-Music-User-Token", userToken.toStdString()},
+      {"media-user-token", userToken.toStdString()},
+      {"Origin", "https://music.apple.com"},
+      {"Referer", "https://music.apple.com/"},
+      {"Accept", "application/json"},
+      {"Content-Type", "application/json"},
+  };
+}
+
+}  // namespace
+
+AudioPlayer::AudioPlayer(QObject* parent)
+    : QObject(parent),
+      cdm_(std::make_unique<WidevineCdmHost>()),
+      gst_(std::make_unique<GstHandles>()) {
+  ensureGstInit();
+
+  const QString dataDir =
+      QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/cdm");
+  QDir().mkpath(dataDir);
+  cdmStorageDir_ = dataDir.toStdString();
+
+  const std::string libPath = WidevineCdmHost::findSystemWidevineLibrary();
+  if (!libPath.empty()) {
+    std::string err;
+    cdmReady_ = cdm_->initialize(libPath, cdmStorageDir_, &err);
+  }
+
+  auto* timer = new QTimer(this);
+  timer->setInterval(120);
+  connect(timer, &QTimer::timeout, this, &AudioPlayer::pollBusAndPosition);
+  timer->start();
+}
+
+AudioPlayer::~AudioPlayer() {
+  cancelWorker();
+  teardownPipeline();
+  if (cdm_) {
+    std::lock_guard<std::mutex> lock(sessionMutex_);
+    if (activeSession_ && !activeSession_->cdmSessionId.empty()) {
+      cdm_->closeSession(activeSession_->cdmSessionId);
+    }
+    cdm_->shutdown();
+  }
+}
+
+bool AudioPlayer::hasWidevineCdm() const { return cdmReady_; }
+
+void AudioPlayer::setCredentials(const QString& developerToken, const QString& musicUserToken) {
+  developerToken_ = developerToken;
+  musicUserToken_ = musicUserToken;
+}
+
+void AudioPlayer::setState(PlaybackState s) {
+  if (state_ == s) return;
+  state_ = s;
+  emit stateChanged(s);
+}
+
+void AudioPlayer::cancelWorker() {
+  generation_.fetch_add(1, std::memory_order_relaxed);
+  cancelFlag_.store(true, std::memory_order_relaxed);
+  if (worker_.joinable()) {
+    worker_.join();
+  }
+  cancelFlag_.store(false, std::memory_order_relaxed);
+}
+
+void AudioPlayer::startWorker(
+    std::function<void(uint64_t gen, const std::atomic<bool>& cancel)> task) {
+  cancelWorker();
+  const uint64_t gen = generation_.load(std::memory_order_relaxed);
+  worker_ = std::thread([this, gen, task = std::move(task)]() { task(gen, cancelFlag_); });
+}
+
+void AudioPlayer::playAppleTrack(const QString& songId,
+                                 const QString& catalogId,
+                                 bool isLibraryItem,
+                                 const QString& fallbackPreviewUrl) {
+  if (developerToken_.isEmpty() || musicUserToken_.isEmpty() || !cdmReady_) {
+    if (!fallbackPreviewUrl.isEmpty()) {
+      qualityLabel_ = QStringLiteral("Preview");
+      emit qualityChanged(qualityLabel_);
+      playDirectUrl(fallbackPreviewUrl);
+      return;
+    }
+    emit errorOccurred(cdmReady_
+                           ? QStringLiteral("Bitte zuerst mit Apple Music anmelden.")
+                           : QStringLiteral("Widevine CDM (libwidevinecdm.so) nicht gefunden."));
+    return;
+  }
+
+  teardownPipeline();
+  {
+    std::lock_guard<std::mutex> lock(sessionMutex_);
+    if (activeSession_ && !activeSession_->cdmSessionId.empty()) {
+      cdm_->closeSession(activeSession_->cdmSessionId);
+    }
+    activeSession_.reset();
+  }
+
+  seekBaseMs_.store(0, std::memory_order_relaxed);
+  durationMs_ = 0;
+  emit durationChanged(0);
+  emit positionChanged(0);
+  setState(PlaybackState::Loading);
+
+  const QString devTok = developerToken_;
+  const QString userTok = musicUserToken_;
+
+  startWorker([this, songId, catalogId, isLibraryItem, fallbackPreviewUrl, devTok, userTok](
+                  uint64_t gen, const std::atomic<bool>& cancel) {
+    auto aborted = [&]() {
+      return cancel.load(std::memory_order_relaxed) ||
+             gen != generation_.load(std::memory_order_relaxed);
+    };
+
+    const auto headers = buildAppleHeaders(devTok, userTok);
+    QJsonObject playbackBody;
+    if (isLibraryItem) {
+      if (!catalogId.isEmpty()) {
+        playbackBody[QStringLiteral("subscriptionAdamId")] = catalogId;
+      }
+      if (!songId.isEmpty()) {
+        playbackBody[QStringLiteral("universalLibraryId")] = songId;
+      }
+    } else {
+      playbackBody[QStringLiteral("salableAdamId")] = songId;
+    }
+
+    const HttpResponse wbResp = HttpClient::postJson(
+        "https://play.itunes.apple.com/WebObjects/MZPlay.woa/wa/webPlayback",
+        QJsonDocument(playbackBody).toJson(QJsonDocument::Compact).toStdString(), headers, &cancel);
+    if (aborted()) return;
+
+    if (!wbResp.ok()) {
+      if (!fallbackPreviewUrl.isEmpty()) {
+        QMetaObject::invokeMethod(this, [this, fallbackPreviewUrl] {
+          qualityLabel_ = QStringLiteral("Preview");
+          emit qualityChanged(qualityLabel_);
+          playDirectUrl(fallbackPreviewUrl);
+        }, Qt::QueuedConnection);
+        return;
+      }
+      QMetaObject::invokeMethod(this, [this, wbResp] {
+        setState(PlaybackState::Stopped);
+        emit errorOccurred(QStringLiteral("webPlayback HTTP %1").arg(wbResp.statusCode));
+      }, Qt::QueuedConnection);
+      return;
+    }
+
+    const QJsonObject wbJson = QJsonDocument::fromJson(QByteArray::fromStdString(wbResp.text())).object();
+    const QJsonArray songList = wbJson.value(QStringLiteral("songList")).toArray();
+    if (songList.isEmpty()) {
+      QMetaObject::invokeMethod(this, [this] {
+        setState(PlaybackState::Stopped);
+        emit errorOccurred(QStringLiteral("Apple Music hat keinen Stream für diesen Titel geliefert."));
+      }, Qt::QueuedConnection);
+      return;
+    }
+
+    const QJsonObject songObj = songList.at(0).toObject();
+    const QString resolvedSongId = songObj.value(QStringLiteral("songId")).toString(songId);
+    QString playlistUrl = songObj.value(QStringLiteral("hls-playlist-url")).toString();
+    const QString certUrl = songObj.value(QStringLiteral("widevine-cert-url")).toString();
+    const QString licenseUrl = songObj.value(QStringLiteral("hls-key-server-url")).toString();
+
+    if (playlistUrl.isEmpty()) {
+      const QJsonArray assets = songObj.value(QStringLiteral("assets")).toArray();
+      for (const auto& a : assets) {
+        const QJsonObject ao = a.toObject();
+        const QString u = ao.value(QStringLiteral("URL")).toString();
+        if (!u.isEmpty()) {
+          playlistUrl = u;
+          if (ao.value(QStringLiteral("flavor")).toString().contains(QStringLiteral("ctrp256"))) {
+            break;
+          }
+        }
+      }
+    }
+
+    if (playlistUrl.isEmpty() || licenseUrl.isEmpty()) {
+      QMetaObject::invokeMethod(this, [this] {
+        setState(PlaybackState::Stopped);
+        emit errorOccurred(QStringLiteral("Fehlende HLS- oder Lizenz-URL in webPlayback-Antwort."));
+      }, Qt::QueuedConnection);
+      return;
+    }
+
+    // Fetch HLS playlist (handle master -> variant indirection if needed)
+    HttpResponse m3u8Resp = HttpClient::get(playlistUrl.toStdString(), {}, &cancel);
+    if (aborted() || !m3u8Resp.ok()) return;
+
+    std::string mediaPlaylistUrl = playlistUrl.toStdString();
+    std::string m3u8Text = m3u8Resp.text();
+    const std::string variantUrl = HlsPlaylist::selectBestVariantUrl(m3u8Text, mediaPlaylistUrl);
+    if (!variantUrl.empty()) {
+      HttpResponse varResp = HttpClient::get(variantUrl, {}, &cancel);
+      if (aborted() || !varResp.ok()) return;
+      mediaPlaylistUrl = variantUrl;
+      m3u8Text = varResp.text();
+    }
+
+    auto session = std::make_shared<TrackSession>();
+    session->playlist = HlsPlaylist::parseMediaPlaylist(m3u8Text, mediaPlaylistUrl);
+    if (session->playlist.segments.empty() || session->playlist.initUrl.empty()) {
+      QMetaObject::invokeMethod(this, [this] {
+        setState(PlaybackState::Stopped);
+        emit errorOccurred(QStringLiteral("Leere HLS-Playlist erhalten."));
+      }, Qt::QueuedConnection);
+      return;
+    }
+
+    // Fetch init.mp4
+    const HttpResponse initResp = HttpClient::get(
+        session->playlist.initUrl, {}, &cancel, session->playlist.initHasByteRange,
+        session->playlist.initByteOffset, session->playlist.initByteLength);
+    if (aborted() || !initResp.ok()) return;
+
+    std::string mp4Err;
+    if (!Mp4Decryptor::parseInitSegment(initResp.body.data(), initResp.body.size(),
+                                        &session->initInfo, &mp4Err)) {
+      QMetaObject::invokeMethod(this, [this, mp4Err] {
+        setState(PlaybackState::Stopped);
+        emit errorOccurred(QString::fromStdString(mp4Err));
+      }, Qt::QueuedConnection);
+      return;
+    }
+
+    // Acquire Widevine service certificate + content license
+    if (!certUrl.isEmpty()) {
+      const std::string datedCertUrl =
+          certUrl.toStdString() + "?t=" +
+          std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::system_clock::now().time_since_epoch())
+                             .count());
+      const HttpResponse certResp = HttpClient::get(datedCertUrl, {}, &cancel);
+      if (aborted()) return;
+      if (certResp.ok() && !certResp.body.empty()) {
+        std::string certErr;
+        cdm_->setServerCertificate(certResp.body, &certErr);
+      }
+    }
+
+    std::vector<uint8_t> pssh = session->initInfo.widevinePssh;
+    std::string keyUri;
+    if (!session->playlist.widevineKeys.empty()) {
+      keyUri = session->playlist.widevineKeys.front().uri;
+      if (pssh.empty()) {
+        pssh = session->playlist.widevineKeys.front().psshBox;
+      }
+    }
+
+    if (pssh.empty()) {
+      QMetaObject::invokeMethod(this, [this] {
+        setState(PlaybackState::Stopped);
+        emit errorOccurred(QStringLiteral("Keine Widevine PSSH-Daten im Stream gefunden."));
+      }, Qt::QueuedConnection);
+      return;
+    }
+
+    std::vector<uint8_t> challenge;
+    std::string cdmErr;
+    if (!cdm_->createLicenseRequest(pssh, &session->cdmSessionId, &challenge, &cdmErr)) {
+      QMetaObject::invokeMethod(this, [this, cdmErr] {
+        setState(PlaybackState::Stopped);
+        emit errorOccurred(QString::fromStdString(cdmErr));
+      }, Qt::QueuedConnection);
+      return;
+    }
+
+    QJsonObject licReq;
+    licReq[QStringLiteral("challenge")] = QString::fromLatin1(
+        QByteArray(reinterpret_cast<const char*>(challenge.data()),
+                   static_cast<qsizetype>(challenge.size()))
+            .toBase64());
+    licReq[QStringLiteral("uri")] = QString::fromStdString(keyUri);
+    licReq[QStringLiteral("key-system")] = QStringLiteral("com.widevine.alpha");
+    licReq[QStringLiteral("adamId")] = resolvedSongId;
+    licReq[QStringLiteral("isLibrary")] = isLibraryItem;
+    licReq[QStringLiteral("user-initiated")] = true;
+
+    auto licHeaders = headers;
+    licHeaders.emplace_back("X-Apple-Renewal", "true");
+    const HttpResponse licResp = HttpClient::postJson(
+        licenseUrl.toStdString(),
+        QJsonDocument(licReq).toJson(QJsonDocument::Compact).toStdString(), licHeaders, &cancel);
+    if (aborted()) return;
+
+    const QJsonObject licJson =
+        QJsonDocument::fromJson(QByteArray::fromStdString(licResp.text())).object();
+    const QString licB64 = licJson.value(QStringLiteral("license")).toString();
+    if (!licResp.ok() || licB64.isEmpty()) {
+      QMetaObject::invokeMethod(this, [this, licResp] {
+        setState(PlaybackState::Stopped);
+        emit errorOccurred(QStringLiteral("Widevine-Lizenz abgelehnt (HTTP %1).")
+                               .arg(licResp.statusCode));
+      }, Qt::QueuedConnection);
+      return;
+    }
+
+    const QByteArray licBytes = QByteArray::fromBase64(licB64.toLatin1());
+    const std::vector<uint8_t> licVec(
+        reinterpret_cast<const uint8_t*>(licBytes.constData()),
+        reinterpret_cast<const uint8_t*>(licBytes.constData()) + licBytes.size());
+    if (!cdm_->updateSession(session->cdmSessionId, licVec, &cdmErr)) {
+      QMetaObject::invokeMethod(this, [this, cdmErr] {
+        setState(PlaybackState::Stopped);
+        emit errorOccurred(QString::fromStdString(cdmErr));
+      }, Qt::QueuedConnection);
+      return;
+    }
+
+    // Build segment timeline index & pre-allocate cache slots
+    const size_t segCount = session->playlist.segments.size();
+    session->decodedSegments.resize(segCount);
+    session->segmentStartSec.reserve(segCount);
+    double acc = 0.0;
+    for (const auto& s : session->playlist.segments) {
+      session->segmentStartSec.push_back(acc);
+      acc += s.durationSec;
+    }
+
+    {
+      std::lock_guard<std::mutex> lock(sessionMutex_);
+      activeSession_ = session;
+    }
+
+    const qint64 totalMs = static_cast<qint64>(session->playlist.totalDurationSec * 1000.0);
+    if (!setupAacPipeline(session->initInfo.audioSpecificConfig, session->initInfo.sampleRate,
+                          session->initInfo.channelCount)) {
+      QMetaObject::invokeMethod(this, [this] {
+        setState(PlaybackState::Stopped);
+        emit errorOccurred(QStringLiteral("GStreamer PipeWire Pipeline konnte nicht gestartet werden."));
+      }, Qt::QueuedConnection);
+      return;
+    }
+
+    QMetaObject::invokeMethod(this, [this, totalMs] {
+      durationMs_ = totalMs;
+      qualityLabel_ = QStringLiteral("AAC 256");
+      emit durationChanged(totalMs);
+      emit qualityChanged(qualityLabel_);
+      setState(PlaybackState::Playing);
+    }, Qt::QueuedConnection);
+
+    pushFramesForSegmentRange(session, 0, 0, gen, cancel);
+  });
+}
+
+void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> session,
+                                            size_t startSeg,
+                                            uint64_t seekPtsNs,
+                                            uint64_t gen,
+                                            const std::atomic<bool>& cancel) {
+  auto aborted = [&]() {
+    return cancel.load(std::memory_order_relaxed) ||
+           gen != generation_.load(std::memory_order_relaxed);
+  };
+
+  for (size_t i = startSeg; i < session->playlist.segments.size(); ++i) {
+    if (aborted()) return;
+
+    std::vector<DecryptedAudioFrame> frames;
+    {
+      std::lock_guard<std::mutex> lock(session->segMutex);
+      frames = session->decodedSegments[i];
+    }
+
+    if (frames.empty()) {
+      const auto& seg = session->playlist.segments[i];
+      const HttpResponse segResp = HttpClient::get(seg.url, {}, &cancel, seg.hasByteRange,
+                                                   seg.byteOffset, seg.byteLength);
+      if (aborted() || !segResp.ok()) return;
+
+      std::string decErr;
+      if (!Mp4Decryptor::decryptMediaSegment(segResp.body.data(), segResp.body.size(),
+                                             session->initInfo, *cdm_, &frames, &decErr)) {
+        QMetaObject::invokeMethod(this, [this, decErr] {
+          emit errorOccurred(QString::fromStdString(decErr));
+        }, Qt::QueuedConnection);
+        return;
+      }
+
+      std::lock_guard<std::mutex> lock(session->segMutex);
+      session->decodedSegments[i] = frames;
+    }
+
+    for (const auto& f : frames) {
+      if (aborted()) return;
+      if (f.ptsNs + f.durationNs < seekPtsNs) continue;
+
+      GstElement* appsrcRef = nullptr;
+      {
+        std::lock_guard<std::mutex> lock(gstMutex_);
+        appsrcRef = gst_->appsrc ? GST_ELEMENT(gst_object_ref(gst_->appsrc)) : nullptr;
+      }
+      if (!appsrcRef) return;
+
+      GstBuffer* buf = gst_buffer_new_allocate(nullptr, f.data.size(), nullptr);
+      gst_buffer_fill(buf, 0, f.data.data(), f.data.size());
+      GST_BUFFER_PTS(buf) = (f.ptsNs >= seekPtsNs) ? (f.ptsNs - seekPtsNs) : 0;
+      GST_BUFFER_DURATION(buf) = f.durationNs;
+
+      const GstFlowReturn flow = gst_app_src_push_buffer(GST_APP_SRC(appsrcRef), buf);
+      gst_object_unref(appsrcRef);
+      if (flow != GST_FLOW_OK) return;
+    }
+  }
+
+  if (!aborted()) {
+    std::lock_guard<std::mutex> lock(gstMutex_);
+    if (gst_->appsrc) {
+      gst_app_src_end_of_stream(GST_APP_SRC(gst_->appsrc));
+    }
+  }
+}
+
+void AudioPlayer::playDirectUrl(const QString& url) {
+  cancelWorker();
+  teardownPipeline();
+  seekBaseMs_.store(0, std::memory_order_relaxed);
+  durationMs_ = 0;
+
+  if (!setupUriPipeline(url)) {
+    setState(PlaybackState::Stopped);
+    emit errorOccurred(QStringLiteral("Direct-Audio-Pipeline konnte nicht gestartet werden."));
+    return;
+  }
+  setState(PlaybackState::Playing);
+}
+
+bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConfig,
+                                   uint32_t sampleRate,
+                                   uint16_t channels) {
+  std::lock_guard<std::mutex> lock(gstMutex_);
+
+  GstElement* pipeline = gst_pipeline_new("orchard-audio");
+  GstElement* appsrc = gst_element_factory_make("appsrc", "src");
+  GstElement* parse = gst_element_factory_make("aacparse", "parse");
+  GstElement* dec = gst_element_factory_make("avdec_aac", "dec");
+  if (!dec) dec = gst_element_factory_make("faad", "dec");
+  GstElement* conv = gst_element_factory_make("audioconvert", "conv");
+  GstElement* resamp = gst_element_factory_make("audioresample", "resamp");
+  GstElement* vol = gst_element_factory_make("volume", "vol");
+  GstElement* sink = createPreferredAudioSink();
+
+  if (!pipeline || !appsrc || !parse || !dec || !conv || !resamp || !vol || !sink) {
+    if (pipeline) gst_object_unref(pipeline);
+    return false;
+  }
+
+  GstCaps* caps = gst_caps_new_simple(
+      "audio/mpeg", "mpegversion", G_TYPE_INT, 4, "stream-format", G_TYPE_STRING, "raw",
+      "rate", G_TYPE_INT, static_cast<int>(sampleRate > 0 ? sampleRate : 44100), "channels",
+      G_TYPE_INT, static_cast<int>(channels > 0 ? channels : 2), nullptr);
+  if (!audioSpecificConfig.empty()) {
+    GstBuffer* codecBuf =
+        gst_buffer_new_allocate(nullptr, audioSpecificConfig.size(), nullptr);
+    gst_buffer_fill(codecBuf, 0, audioSpecificConfig.data(), audioSpecificConfig.size());
+    gst_caps_set_simple(caps, "codec_data", GST_TYPE_BUFFER, codecBuf, nullptr);
+    gst_buffer_unref(codecBuf);
+  }
+
+  g_object_set(appsrc, "caps", caps, "format", GST_FORMAT_TIME, "is-live", FALSE, "max-bytes",
+               guint64(2 * 1024 * 1024), nullptr);
+  gst_caps_unref(caps);
+
+  g_object_set(vol, "volume", volume_, nullptr);
+
+  gst_bin_add_many(GST_BIN(pipeline), appsrc, parse, dec, conv, resamp, vol, sink, nullptr);
+  if (!gst_element_link_many(appsrc, parse, dec, conv, resamp, vol, sink, nullptr)) {
+    gst_object_unref(pipeline);
+    return false;
+  }
+
+  gst_->pipeline = pipeline;
+  gst_->appsrc = appsrc;
+  gst_->volume = vol;
+  gst_->isUriMode = false;
+
+  gst_element_set_state(pipeline, GST_STATE_PLAYING);
+  return true;
+}
+
+bool AudioPlayer::setupUriPipeline(const QString& uri) {
+  std::lock_guard<std::mutex> lock(gstMutex_);
+  GstElement* pipeline = gst_pipeline_new("orchard-preview");
+  GstElement* src = gst_element_factory_make("uridecodebin", "src");
+  GstElement* conv = gst_element_factory_make("audioconvert", "conv");
+  GstElement* resamp = gst_element_factory_make("audioresample", "resamp");
+  GstElement* vol = gst_element_factory_make("volume", "vol");
+  GstElement* sink = createPreferredAudioSink();
+
+  if (!pipeline || !src || !conv || !resamp || !vol || !sink) {
+    if (pipeline) gst_object_unref(pipeline);
+    return false;
+  }
+
+  g_object_set(src, "uri", uri.toUtf8().constData(), nullptr);
+  g_object_set(vol, "volume", volume_, nullptr);
+
+  gst_bin_add_many(GST_BIN(pipeline), src, conv, resamp, vol, sink, nullptr);
+  gst_element_link_many(conv, resamp, vol, sink, nullptr);
+
+  g_signal_connect(src, "pad-added",
+                   G_CALLBACK(+[](GstElement*, GstPad* newPad, gpointer data) {
+                     auto* target = static_cast<GstElement*>(data);
+                     GstPad* sinkPad = gst_element_get_static_pad(target, "sink");
+                     if (!gst_pad_is_linked(sinkPad)) {
+                       gst_pad_link(newPad, sinkPad);
+                     }
+                     gst_object_unref(sinkPad);
+                   }),
+                   conv);
+
+  gst_->pipeline = pipeline;
+  gst_->appsrc = nullptr;
+  gst_->volume = vol;
+  gst_->isUriMode = true;
+
+  gst_element_set_state(pipeline, GST_STATE_PLAYING);
+  return true;
+}
+
+void AudioPlayer::teardownPipeline() {
+  std::lock_guard<std::mutex> lock(gstMutex_);
+  if (gst_->pipeline) {
+    gst_element_set_state(gst_->pipeline, GST_STATE_NULL);
+    gst_object_unref(gst_->pipeline);
+    gst_->pipeline = nullptr;
+    gst_->appsrc = nullptr;
+    gst_->volume = nullptr;
+  }
+}
+
+void AudioPlayer::pause() {
+  std::lock_guard<std::mutex> lock(gstMutex_);
+  if (gst_->pipeline && state_ == PlaybackState::Playing) {
+    gst_element_set_state(gst_->pipeline, GST_STATE_PAUSED);
+    setState(PlaybackState::Paused);
+  }
+}
+
+void AudioPlayer::resume() {
+  std::lock_guard<std::mutex> lock(gstMutex_);
+  if (gst_->pipeline && state_ == PlaybackState::Paused) {
+    gst_element_set_state(gst_->pipeline, GST_STATE_PLAYING);
+    setState(PlaybackState::Playing);
+  }
+}
+
+void AudioPlayer::togglePlayPause() {
+  if (state_ == PlaybackState::Playing) {
+    pause();
+  } else if (state_ == PlaybackState::Paused) {
+    resume();
+  }
+}
+
+void AudioPlayer::stop() {
+  cancelWorker();
+  teardownPipeline();
+  seekBaseMs_.store(0, std::memory_order_relaxed);
+  emit positionChanged(0);
+  setState(PlaybackState::Stopped);
+}
+
+void AudioPlayer::seekMs(qint64 positionMs) {
+  std::shared_ptr<TrackSession> session;
+  {
+    std::lock_guard<std::mutex> lock(sessionMutex_);
+    session = activeSession_;
+  }
+
+  if (!session) {
+    std::lock_guard<std::mutex> lock(gstMutex_);
+    if (gst_->pipeline && gst_->isUriMode) {
+      gst_element_seek_simple(gst_->pipeline, GST_FORMAT_TIME,
+                              static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT),
+                              positionMs * GST_MSECOND);
+    }
+    return;
+  }
+
+  cancelWorker();
+
+  const double targetSec = std::max(0.0, static_cast<double>(positionMs) / 1000.0);
+  size_t targetSeg = 0;
+  for (size_t i = 0; i < session->segmentStartSec.size(); ++i) {
+    if (session->segmentStartSec[i] <= targetSec) targetSeg = i;
+  }
+
+  const qint64 clampedMs = static_cast<qint64>(session->segmentStartSec[targetSeg] * 1000.0);
+  seekBaseMs_.store(clampedMs, std::memory_order_relaxed);
+
+  {
+    std::lock_guard<std::mutex> lock(gstMutex_);
+    if (gst_->appsrc) {
+      gst_element_send_event(gst_->appsrc, gst_event_new_flush_start());
+      gst_element_send_event(gst_->appsrc, gst_event_new_flush_stop(TRUE));
+    }
+  }
+
+  const uint64_t seekPtsNs = static_cast<uint64_t>(clampedMs) * 1000000ULL;
+  emit positionChanged(clampedMs);
+  startWorker([this, session, targetSeg, seekPtsNs](uint64_t gen, const std::atomic<bool>& cancel) {
+    pushFramesForSegmentRange(session, targetSeg, seekPtsNs, gen, cancel);
+  });
+}
+
+void AudioPlayer::setVolume(double volume01) {
+  volume_ = std::clamp(volume01, 0.0, 1.0);
+  std::lock_guard<std::mutex> lock(gstMutex_);
+  if (gst_->volume) {
+    g_object_set(gst_->volume, "volume", volume_, nullptr);
+  }
+}
+
+qint64 AudioPlayer::positionMs() const {
+  std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(gstMutex_));
+  if (!gst_->pipeline) return seekBaseMs_.load(std::memory_order_relaxed);
+  gint64 pos = 0;
+  if (gst_element_query_position(gst_->pipeline, GST_FORMAT_TIME, &pos) && pos >= 0) {
+    return seekBaseMs_.load(std::memory_order_relaxed) + (pos / GST_MSECOND);
+  }
+  return seekBaseMs_.load(std::memory_order_relaxed);
+}
+
+void AudioPlayer::pollBusAndPosition() {
+  GstElement* busOwner = nullptr;
+  bool uriMode = false;
+  {
+    std::lock_guard<std::mutex> lock(gstMutex_);
+    if (!gst_->pipeline) return;
+    busOwner = GST_ELEMENT(gst_object_ref(gst_->pipeline));
+    uriMode = gst_->isUriMode;
+  }
+
+  if (uriMode && durationMs_ <= 0) {
+    gint64 dur = 0;
+    if (gst_element_query_duration(busOwner, GST_FORMAT_TIME, &dur) && dur > 0) {
+      durationMs_ = dur / GST_MSECOND;
+      emit durationChanged(durationMs_);
+    }
+  }
+
+  if (state_ == PlaybackState::Playing) {
+    emit positionChanged(positionMs());
+  }
+
+  GstBus* bus = gst_element_get_bus(busOwner);
+  while (GstMessage* msg = gst_bus_pop(bus)) {
+    const GstMessageType type = GST_MESSAGE_TYPE(msg);
+    if (type == GST_MESSAGE_EOS) {
+      gst_message_unref(msg);
+      gst_object_unref(bus);
+      gst_object_unref(busOwner);
+      setState(PlaybackState::Stopped);
+      emit trackFinished();
+      return;
+    }
+    if (type == GST_MESSAGE_ERROR) {
+      GError* err = nullptr;
+      gst_message_parse_error(msg, &err, nullptr);
+      const QString msgStr = err ? QString::fromUtf8(err->message) : QStringLiteral("Audiofehler");
+      if (err) g_error_free(err);
+      gst_message_unref(msg);
+      gst_object_unref(bus);
+      gst_object_unref(busOwner);
+      setState(PlaybackState::Stopped);
+      emit errorOccurred(msgStr);
+      return;
+    }
+    gst_message_unref(msg);
+  }
+
+  gst_object_unref(bus);
+  gst_object_unref(busOwner);
+}
+
+}  // namespace orchard
