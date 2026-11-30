@@ -12,7 +12,7 @@ Window {
     maximumHeight: 170
     flags: Qt.Window | Qt.WindowStaysOnTopHint
     color: Theme.bg
-    title: app.hasActiveTrack ? (app.currentTrack.title + " — Orchard") : "Orchard Mini"
+    title: app.hasActiveTrack ? ("Orchard: " + app.currentTrack.title) : "Orchard Mini"
 
     signal restoreMainRequested()
 
@@ -48,7 +48,7 @@ Window {
                             Layout.fillWidth: true
                             text: app.hasActiveTrack ? (app.currentTrack.title || "") : "Kein Titel"
                             color: Theme.text
-                            font.pixelSize: 14
+                            font.pixelSize: 15
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
@@ -65,7 +65,7 @@ Window {
                         Layout.fillWidth: true
                         text: app.currentTrack.artist || "Orchard"
                         color: Theme.textMuted
-                        font.pixelSize: 12
+                        font.pixelSize: 13
                         elide: Text.ElideRight
                     }
 
@@ -75,8 +75,8 @@ Window {
                         text: (app.activeLyricIndex >= 0 && app.lyrics.length > app.activeLyricIndex)
                               ? (app.lyrics[app.activeLyricIndex].text || "")
                               : ""
-                        color: Theme.accent
-                        font.pixelSize: 12
+                        color: Theme.accentText
+                        font.pixelSize: 13
                         font.weight: Font.Medium
                         elide: Text.ElideRight
                     }
@@ -89,7 +89,7 @@ Window {
 
                 Text {
                     text: app.formatTime(app.positionMs)
-                    color: Theme.textDim
+                    color: Theme.textMuted
                     font.pixelSize: 11
                     font.features: ({ "tnum": 1 })
                 }
@@ -115,10 +115,12 @@ Window {
                         onClicked: app.previousTrack()
                     }
                     Rectangle {
+                        id: miniPlay
                         width: 28
                         height: 28
                         radius: 14
                         color: Theme.text
+                        activeFocusOnTab: true
                         VectorIcon {
                             anchors.centerIn: parent
                             anchors.horizontalCenterOffset: app.isPlaying ? 0 : 1
@@ -135,6 +137,13 @@ Window {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: app.togglePlayPause()
                         }
+                        Keys.onPressed: (event) => {
+                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                app.togglePlayPause()
+                                event.accepted = true
+                            }
+                        }
+                        FocusRing { target: miniPlay; targetRadius: miniPlay.radius }
                     }
                     IconButton {
                         implicitWidth: 26

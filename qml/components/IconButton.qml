@@ -7,15 +7,20 @@ Rectangle {
     property bool filled: false
     property bool active: false
     property int iconSize: 16
-    property color iconColor: active ? Theme.accent : (hover.hovered ? Theme.text : Theme.textMuted)
+    property color iconColor: !enabled
+                              ? Theme.textDim
+                              : (active ? Theme.accent : (hover.hovered || activeFocus ? Theme.text : Theme.textMuted))
     property string tooltip: ""
+    property color ringColor: Theme.focusRing
 
     signal clicked()
 
     implicitWidth: 30
     implicitHeight: 30
     radius: Theme.radiusSm
-    color: active ? Theme.surfaceActive : (hover.hovered ? Theme.surfaceHover : "transparent")
+    color: active ? Theme.surfaceActive : (hover.hovered && enabled ? Theme.surfaceHover : "transparent")
+    opacity: enabled ? 1.0 : 0.38
+    activeFocusOnTab: enabled
     Behavior on color { ColorAnimation { duration: 100 } }
 
     VectorIcon {
@@ -27,11 +32,28 @@ Rectangle {
         iconColor: root.iconColor
     }
 
-    HoverHandler { id: hover }
+    HoverHandler {
+        id: hover
+        enabled: root.enabled
+    }
 
     MouseArea {
         anchors.fill: parent
+        enabled: root.enabled
         cursorShape: Qt.PointingHandCursor
         onClicked: root.clicked()
+    }
+
+    Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+            if (root.enabled) root.clicked()
+            event.accepted = true
+        }
+    }
+
+    FocusRing {
+        target: root
+        targetRadius: root.radius
+        ringColor: root.ringColor
     }
 }

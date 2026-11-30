@@ -2,7 +2,7 @@
 #include <QIcon>
 #include <QMainWindow>
 #include <QNetworkCookie>
-#include <QPushButton>
+#include <QRegularExpression>
 #include <QStatusBar>
 #include <QTimer>
 #include <QUrl>
@@ -18,12 +18,41 @@
 
 namespace {
 
+// Apple's sign-in sheet waits for PublicKeyCredential.getClientCapabilities()
+// before it advances past the email step. QtWebEngine never settles that
+// promise (qutebrowser issues #8833 / #8930), so the sheet spins forever right
+// after Enter. Disabling WebAuthn makes Apple fall back to the password flow.
+void configureChromiumFlags() {
+  const QStringList disabledFeatures = {QStringLiteral("WebAuth"),
+                                        QStringLiteral("WebAuthentication")};
+  QString flags = QString::fromLocal8Bit(qgetenv("QTWEBENGINE_CHROMIUM_FLAGS"));
+
+  static const QRegularExpression disableRe(
+      QStringLiteral("--disable-features=([^\\s]+)"));
+  const auto match = disableRe.match(flags);
+  if (match.hasMatch()) {
+    QStringList features = match.captured(1).split(QLatin1Char(','), Qt::SkipEmptyParts);
+    for (const QString& feature : disabledFeatures) {
+      if (!features.contains(feature, Qt::CaseInsensitive)) features.append(feature);
+    }
+    flags.replace(match.capturedStart(1), match.capturedLength(1),
+                  features.join(QLatin1Char(',')));
+  } else {
+    if (!flags.trimmed().isEmpty()) flags.append(QLatin1Char(' '));
+    flags.append(QStringLiteral("--disable-features=") + disabledFeatures.join(QLatin1Char(',')));
+  }
+
+  qputenv("QTWEBENGINE_CHROMIUM_FLAGS", flags.toLocal8Bit());
+}
+
 void configureWebSettings(QWebEngineSettings* s) {
   if (!s) return;
   s->setAttribute(QWebEngineSettings::JavascriptEnabled, true);
   s->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, true);
   s->setAttribute(QWebEngineSettings::LocalStorageEnabled, true);
   s->setAttribute(QWebEngineSettings::JavascriptCanAccessClipboard, true);
+  s->setAttribute(QWebEngineSettings::FullScreenSupportEnabled, true);
+  s->setAttribute(QWebEngineSettings::DnsPrefetchEnabled, true);
 }
 
 class AuthWebPage final : public QWebEnginePage {
@@ -50,7 +79,7 @@ class AuthWebPage final : public QWebEnginePage {
   QWebEnginePage* createWindow(WebWindowType /*type*/) override {
     auto* popup = new QWebEngineView();
     popup->setAttribute(Qt::WA_DeleteOnClose);
-    popup->setWindowTitle(QStringLiteral("Apple Account — Anmeldung"));
+    popup->setWindowTitle(QStringLiteral("Apple Music — Anmeldung"));
     popup->resize(520, 700);
     configureWebSettings(popup->settings());
 
@@ -96,7 +125,9 @@ QString buildMinimalAuthHtml(const QString& developerToken) {
       padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer;
     }
     button:hover { background: #ff3e57; }
+    a { color: #8e96a8; font-size: 12px; }
     #status { margin-top: 14px; font-size: 12px; color: #8e96a8; }
+    #fallback { margin-top: 10px; display: none; }
   </style>
   <script src="https://music.apple.com/includes/js-cdn/musickit/v3/musickit.js"></script>
 </head>
@@ -106,6 +137,9 @@ QString buildMinimalAuthHtml(const QString& developerToken) {
     <p>Melde dich im Apple-Fenster mit deinem Apple Account an. Dieses Fenster schließt sich danach automatisch.</p>
     <button id="btn" onclick="startAuth()">Apple-Anmeldefenster öffnen</button>
     <div id="status">Initialisiere MusicKit…</div>
+    <div id="fallback">
+      <a id="fallbackLink" href="https://music.apple.com/">Direkt auf music.apple.com anmelden</a>
+    </div>
   </div>
   <script>
     const DEV_TOKEN = "%1";
@@ -134,6 +168,7 @@ QString buildMinimalAuthHtml(const QString& developerToken) {
         startAuth();
       } catch (e) {
         st.textContent = "Fehler beim Laden von MusicKit: " + (e && e.message ? e.message : e);
+        document.getElementById("fallback").style.display = "block";
       }
     }
 
@@ -154,7 +189,20 @@ QString buildMinimalAuthHtml(const QString& developerToken) {
       }
     }
 
-    window.addEventListener("load", initMk);
+    function showFallback() {
+      const fallback = document.getElementById("fallback");
+      if (fallback.style.display === "block") return;
+      fallback.style.display = "block";
+      const st = document.getElementById("status");
+      if (!st.textContent.includes("Angemeldet")) {
+        st.textContent = "Falls das Apple-Fenster leer bleibt, nutze den direkten Login-Link unten.";
+      }
+    }
+
+    window.addEventListener("load", () => {
+      initMk();
+      setTimeout(showFallback, 12000);
+    });
   </script>
 </body>
 </html>)HTML")
@@ -164,6 +212,9 @@ QString buildMinimalAuthHtml(const QString& developerToken) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+  // Must run before QApplication constructs the QtWebEngine process.
+  configureChromiumFlags();
+
   QApplication app(argc, argv);
   app.setApplicationName(QStringLiteral("orchard-auth"));
   app.setDesktopFileName(QStringLiteral("orchard"));
@@ -176,15 +227,20 @@ int main(int argc, char* argv[]) {
 
   const QString devToken = argc > 1 ? QString::fromUtf8(argv[1]).trimmed() : QString();
 
+  // Deliberately off-the-record: every "Anmelden" starts a clean Apple
+  // session, so signing out and switching Apple accounts really works. The
+  // WebAuthn flag above is what fixes the stuck login, not a persistent jar.
   auto* profile = new QWebEngineProfile(&app);
-  profile->setHttpUserAgent(QStringLiteral(
-      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"));
+
+  // Keep the real Chromium version from QtWebEngine, only hide the Qt token.
+  QString userAgent = profile->httpUserAgent();
+  userAgent.remove(QRegularExpression(QStringLiteral("\\s*QtWebEngine/[\\d.]+")));
+  profile->setHttpUserAgent(userAgent);
   configureWebSettings(profile->settings());
 
   auto* window = new QMainWindow();
   window->setWindowTitle(QStringLiteral("Apple Music Anmeldung"));
-  window->resize(460, 320);
+  window->resize(460, 340);
 
   bool captured = false;
   auto emitAndQuit = [&](const QString& tok) {

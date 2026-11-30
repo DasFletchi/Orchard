@@ -12,10 +12,11 @@ Item {
 
     width: coverSize
     height: coverSize + 44
+    activeFocusOnTab: true
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: 7
+        spacing: 8
 
         Item {
             Layout.fillWidth: true
@@ -38,7 +39,7 @@ Item {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.margins: 8
-                color: playBtnHover.hovered ? Theme.accent : Theme.text
+                color: playBtnHover.hovered ? Theme.accentFill : Theme.text
                 opacity: cardHover.hovered || playBtnHover.hovered ? 0.96 : 0.0
                 Behavior on color { ColorAnimation { duration: 100 } }
 
@@ -76,7 +77,7 @@ Item {
                 Layout.fillWidth: true
                 text: root.collection.subtitle || ""
                 color: Theme.textMuted
-                font.pixelSize: 12
+                font.pixelSize: 13
                 elide: Text.ElideRight
             }
         }
@@ -89,5 +90,20 @@ Item {
         z: -1
         cursorShape: Qt.PointingHandCursor
         onClicked: root.opened()
+    }
+
+    Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            root.opened()
+            event.accepted = true
+        } else if (event.key === Qt.Key_Space) {
+            root.playNow()
+            event.accepted = true
+        }
+    }
+
+    FocusRing {
+        target: root
+        targetRadius: Theme.radiusMd
     }
 }

@@ -58,6 +58,10 @@ class AppleMusicClient final : public QObject {
  public:
   AppleMusicClient(TokenStore* tokens, LocalCache* cache, QObject* parent = nullptr);
 
+  /// Bumps whenever the signed-in account changes; late responses from the
+  /// previous account are dropped instead of repopulating the UI.
+  void setSessionEpoch(quint64 epoch);
+
   void fetchStorefront();
   void fetchDiscoverCharts();
   void fetchLibraryRecentlyAdded();
@@ -77,6 +81,7 @@ class AppleMusicClient final : public QObject {
   void librarySongsLoaded(const QVector<orchard::TrackItem>& songs);
   void libraryPlaylistsLoaded(const QVector<orchard::CollectionItem>& playlists);
   void collectionDetailLoaded(const orchard::CollectionItem& collection);
+  void collectionDetailFailed(const QString& id);
   void searchResultsLoaded(const QString& query, const orchard::SearchResults& results);
   void lyricsLoaded(const QString& trackId,
                     const QVector<orchard::LyricLine>& lines,
@@ -90,6 +95,7 @@ class AppleMusicClient final : public QObject {
 
   TokenStore* tokens_;
   LocalCache* cache_;
+  quint64 sessionEpoch_ = 0;
 };
 
 }  // namespace orchard

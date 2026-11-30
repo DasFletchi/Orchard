@@ -14,7 +14,7 @@ Window {
     visible: true
     color: Theme.bg
     title: app.hasActiveTrack
-           ? (app.currentTrack.title + " — " + app.currentTrack.artist + " · Orchard")
+           ? ("Orchard: " + app.currentTrack.title + " – " + app.currentTrack.artist)
            : "Orchard"
 
     // Responsive breakpoints:
@@ -47,9 +47,23 @@ Window {
             Qt.quit()
         }
         function onAuthChanged() {
-            if (app.signedIn && win.currentPage === "discover" && app.recentLibrary.length === 0) {
+            // Account switch / sign-out clears the search state in C++ too;
+            // keep the visible input from re-issuing the old query.
+            if (app.searchQuery === "" && searchBox.text !== "") {
+                searchBox.text = ""
+                if (win.currentPage === "search") {
+                    win.navHistory = []
+                    win.currentPage = "library"
+                }
+            }
+
+            // Account switch / sign-out clears the collection; never leave an
+            // empty album page (or Enjoy Mode without a track) behind.
+            if (win.currentPage === "album" && (app.activeCollection.id || "") === "") {
+                win.navHistory = []
                 win.currentPage = "library"
             }
+            if (win.enjoyMode && !app.hasActiveTrack) win.enjoyMode = false
         }
     }
 
@@ -63,7 +77,9 @@ Window {
             app.loadDiscover()
         }
         if (page !== currentPage) {
-            navHistory.push(currentPage)
+            // Reassign instead of mutating: QML does not notify bindings for
+            // Array.push/pop, which used to leave the back button disabled.
+            navHistory = navHistory.concat([currentPage])
             currentPage = page
         }
         enjoyMode = false
@@ -75,7 +91,9 @@ Window {
             return
         }
         if (navHistory.length > 0) {
-            currentPage = navHistory.pop()
+            const previous = navHistory[navHistory.length - 1]
+            navHistory = navHistory.slice(0, navHistory.length - 1)
+            currentPage = previous
         } else {
             currentPage = "library"
         }
@@ -113,14 +131,21 @@ Window {
     }
 
     // Global Keyboard Shortcuts
-    Shortcut { sequence: "Ctrl+K"; onActivated: searchBox.forceActiveFocus() }
-    Shortcut { sequence: "/"; enabled: !searchBox.activeFocus; onActivated: searchBox.forceActiveFocus() }
-    Shortcut { sequence: "Space"; enabled: !searchBox.activeFocus && !settingsOpen; onActivated: app.togglePlayPause() }
-    Shortcut { sequence: "Ctrl+L"; onActivated: toggleDrawer("lyrics") }
-    Shortcut { sequence: "Ctrl+Q"; onActivated: toggleDrawer("queue") }
-    Shortcut { sequence: "Ctrl+E"; onActivated: enjoyMode = !enjoyMode }
-    Shortcut { sequence: "F11"; onActivated: toggleFullscreen() }
-    Shortcut { sequence: "Ctrl+M"; onActivated: setMiniMode(!miniMode) }
+    Shortcut { sequence: "Ctrl+K"; enabled: !settingsOpen; onActivated: searchBox.forceActiveFocus() }
+    Shortcut { sequence: "/"; enabled: !searchBox.activeFocus && !settingsOpen; onActivated: searchBox.forceActiveFocus() }
+    Shortcut {
+        sequence: "Space"
+        // Only when no interactive control owns the keyboard; otherwise Space
+        // would activate a focused button and toggle playback at the same time.
+        enabled: !searchBox.activeFocus && !settingsOpen
+                 && (win.activeFocusItem === null || win.activeFocusItem === win.contentItem)
+        onActivated: app.togglePlayPause()
+    }
+    Shortcut { sequence: "Ctrl+L"; enabled: !settingsOpen; onActivated: toggleDrawer("lyrics") }
+    Shortcut { sequence: "Ctrl+Q"; enabled: !settingsOpen; onActivated: toggleDrawer("queue") }
+    Shortcut { sequence: "Ctrl+E"; enabled: !settingsOpen; onActivated: enjoyMode = !enjoyMode }
+    Shortcut { sequence: "F11"; enabled: !settingsOpen; onActivated: toggleFullscreen() }
+    Shortcut { sequence: "Ctrl+M"; enabled: !settingsOpen; onActivated: setMiniMode(!miniMode) }
     Shortcut { sequence: "Escape"; onActivated: {
         if (settingsOpen) settingsOpen = false
         else if (enjoyMode) enjoyMode = false
@@ -141,6 +166,8 @@ Window {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+        // Settings is modal: disabling the shell keeps keyboard focus inside it.
+        enabled: !win.settingsOpen
 
         // Top Content Area (hidden when Enjoy Mode takes full stage)
         Item {
@@ -149,6 +176,20 @@ Window {
             Layout.fillHeight: true
             clip: true
             z: 1
+
+            // Ambient tint from the current cover, under the page content.
+            Rectangle {
+                anchors.fill: parent
+                opacity: app.hasActiveTrack && (app.currentTrack.bgColor || "") !== "" ? 0.10 : 0.0
+                gradient: Gradient {
+                    GradientStop {
+                        position: 0.0
+                        color: (app.currentTrack.bgColor || "") !== "" ? app.currentTrack.bgColor : Theme.bg
+                    }
+                    GradientStop { position: 0.88; color: Theme.bg }
+                }
+                Behavior on opacity { NumberAnimation { duration: 400 } }
+            }
 
             RowLayout {
                 anchors.fill: parent
@@ -176,7 +217,7 @@ Window {
                     // Slim Top Toolbar
                     Rectangle {
                         Layout.fillWidth: true
-                        height: 46
+                        height: 48
                         color: Theme.bg
 
                         Rectangle {
@@ -189,13 +230,14 @@ Window {
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
+                            anchors.leftMargin: 16
+                            anchors.rightMargin: 16
                             spacing: 8
 
                             IconButton {
                                 iconSize: 15
                                 iconPath: "M15 18l-6-6 6-6"
+                                enabled: win.navHistory.length > 0 || win.enjoyMode
                                 onClicked: win.navigateBack()
                             }
 
@@ -203,7 +245,7 @@ Window {
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.maximumWidth: win.isTiny ? 9999 : 340
-                                height: 30
+                                height: 32
                                 radius: Theme.radiusSm
                                 color: Theme.surface
                                 border.width: 1
@@ -243,7 +285,7 @@ Window {
                                             visible: searchBox.text === ""
                                             text: win.isTiny ? "Suchen…" : "Titel, Alben, Playlists suchen… (Ctrl+K)"
                                             color: Theme.textDim
-                                            font.pixelSize: 12
+                                            font.pixelSize: 13
                                             elide: Text.ElideRight
                                         }
                                     }
@@ -298,7 +340,7 @@ Window {
                     Rectangle {
                         visible: win.isTiny
                         Layout.fillWidth: true
-                        height: 36
+                        height: 40
                         color: Theme.sidebar
 
                         Rectangle {
@@ -322,16 +364,18 @@ Window {
                                     { id: "discover", label: "Entdecken" }
                                 ]
                                 delegate: Rectangle {
+                                    id: tabItem
                                     Layout.fillWidth: true
-                                    height: 26
+                                    height: 28
                                     radius: 5
                                     readonly property bool act: win.currentPage === modelData.id
                                     color: act ? Theme.surfaceActive : "transparent"
+                                    activeFocusOnTab: true
                                     Text {
                                         anchors.centerIn: parent
                                         text: modelData.label
-                                        color: act ? Theme.text : Theme.textMuted
-                                        font.pixelSize: 12
+                                        color: act || tabItem.activeFocus ? Theme.text : Theme.textMuted
+                                        font.pixelSize: 13
                                         font.weight: act ? Font.DemiBold : Font.Medium
                                     }
                                     MouseArea {
@@ -339,6 +383,13 @@ Window {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: win.navigateTo(modelData.id)
                                     }
+                                    Keys.onPressed: (event) => {
+                                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                            win.navigateTo(modelData.id)
+                                            event.accepted = true
+                                        }
+                                    }
+                                    FocusRing { target: tabItem; targetRadius: tabItem.radius }
                                 }
                             }
                         }
@@ -353,10 +404,14 @@ Window {
                             anchors.fill: parent
                             visible: win.currentPage === "discover"
                             heading: "Entdecken & Charts"
-                            subheading: app.storefront.toUpperCase()
+                            subheading: "Aktuelle Charts"
                             collections: app.chartAlbums
                             tracks: app.chartTracks
                             showAuthBanner: true
+                            emptyText: "Keine Charts verfügbar."
+                            loading: app.chartsLoading
+                            loadError: app.chartsError
+                            onRetryRequested: app.loadDiscover()
                             onCollectionOpened: (c) => win.openCollectionItem(c)
                             onCollectionPlayNow: (c) => win.openCollectionItem(c)
                             onTrackPlayed: (l, i) => app.playTrackFromList(l, i)
@@ -371,6 +426,10 @@ Window {
                             collections: app.recentLibrary.length > 0 ? app.recentLibrary : app.libraryAlbums
                             tracks: []
                             showAuthBanner: true
+                            loading: app.libraryLoading
+                            loadError: app.libraryError
+                            emptyText: app.signedIn ? "Noch nichts in deiner Mediathek." : ""
+                            onRetryRequested: app.refreshAll()
                             onCollectionOpened: (c) => win.openCollectionItem(c)
                             onCollectionPlayNow: (c) => win.openCollectionItem(c)
                             onLoginRequested: app.loginWithApple()
@@ -433,16 +492,18 @@ Window {
                                 spacing: 6
 
                                 Rectangle {
-                                    height: 26
+                                    id: lyricsTab
+                                    height: 28
                                     implicitWidth: lyrHdr.implicitWidth + 18
                                     radius: 5
                                     color: win.drawerTab === "lyrics" ? Theme.surfaceActive : "transparent"
+                                    activeFocusOnTab: true
                                     Text {
                                         id: lyrHdr
                                         anchors.centerIn: parent
-                                        text: "Lyrics"
-                                        color: win.drawerTab === "lyrics" ? Theme.text : Theme.textMuted
-                                        font.pixelSize: 12
+                                        text: "Songtext"
+                                        color: win.drawerTab === "lyrics" || lyricsTab.activeFocus ? Theme.text : Theme.textMuted
+                                        font.pixelSize: 13
                                         font.weight: Font.Medium
                                     }
                                     MouseArea {
@@ -450,19 +511,28 @@ Window {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: win.drawerTab = "lyrics"
                                     }
+                                    Keys.onPressed: (event) => {
+                                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                            win.drawerTab = "lyrics"
+                                            event.accepted = true
+                                        }
+                                    }
+                                    FocusRing { target: lyricsTab; targetRadius: lyricsTab.radius }
                                 }
 
                                 Rectangle {
-                                    height: 26
+                                    id: queueTab
+                                    height: 28
                                     implicitWidth: queHdr.implicitWidth + 18
                                     radius: 5
                                     color: win.drawerTab === "queue" ? Theme.surfaceActive : "transparent"
+                                    activeFocusOnTab: true
                                     Text {
                                         id: queHdr
                                         anchors.centerIn: parent
                                         text: "Warteschlange"
-                                        color: win.drawerTab === "queue" ? Theme.text : Theme.textMuted
-                                        font.pixelSize: 12
+                                        color: win.drawerTab === "queue" || queueTab.activeFocus ? Theme.text : Theme.textMuted
+                                        font.pixelSize: 13
                                         font.weight: Font.Medium
                                     }
                                     MouseArea {
@@ -470,6 +540,13 @@ Window {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: win.drawerTab = "queue"
                                     }
+                                    Keys.onPressed: (event) => {
+                                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                            win.drawerTab = "queue"
+                                            event.accepted = true
+                                        }
+                                    }
+                                    FocusRing { target: queueTab; targetRadius: queueTab.radius }
                                 }
 
                                 Item { Layout.fillWidth: true }
@@ -525,7 +602,7 @@ Window {
                             spacing: 6
                             Text {
                                 Layout.fillWidth: true
-                                text: win.drawerTab === "lyrics" ? "Lyrics" : "Warteschlange"
+                                text: win.drawerTab === "lyrics" ? "Songtext" : "Warteschlange"
                                 color: Theme.text
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
@@ -556,7 +633,8 @@ Window {
             // Spinning real vinyl disc peeking cleanly behind PlayerBar's top hairline
             Item {
                 id: peekingVinyl
-                visible: app.vinylEnabled && !win.enjoyMode && playerBar.visible
+                visible: app.vinylEnabled && !app.reduceMotion && app.hasActiveTrack
+                         && !win.enjoyMode && playerBar.visible
                 readonly property int discSize: win.width < 680 ? Math.min(88, app.vinylSize) : app.vinylSize
                 readonly property int peekPx: Math.round(discSize * 0.25)
                 width: discSize
@@ -579,7 +657,7 @@ Window {
                         to: 360
                         duration: 4200
                         loops: Animation.Infinite
-                        running: peekingVinyl.visible
+                        running: peekingVinyl.visible && !app.reduceMotion
                         paused: !app.isPlaying
                     }
                 }
@@ -614,7 +692,7 @@ Window {
                     horizontalAlignment: Text.AlignHCenter
                     text: app.statusMessage
                     color: Theme.text
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                     elide: Text.ElideRight
                 }
             }

@@ -15,7 +15,10 @@ Rectangle {
     Rectangle {
         anchors.fill: parent
         opacity: root.trackBg !== "" ? 0.24 : 0.08
-        Behavior on opacity { NumberAnimation { duration: 400 } }
+        Behavior on opacity {
+            enabled: !app.reduceMotion
+            NumberAnimation { duration: 400 }
+        }
         gradient: Gradient {
             GradientStop { position: 0.0; color: root.trackBg !== "" ? root.trackBg : Theme.accent }
             GradientStop { position: 0.72; color: Theme.bg }
@@ -34,7 +37,7 @@ Rectangle {
         Text {
             text: app.qualityLabel
             color: Theme.textMuted
-            font.pixelSize: 12
+            font.pixelSize: 13
             font.weight: Font.Medium
         }
 
@@ -88,7 +91,7 @@ Rectangle {
                         Layout.fillWidth: true
                         text: app.currentTrack.title || "Orchard"
                         color: Theme.text
-                        font.pixelSize: 16
+                        font.pixelSize: 18
                         font.weight: Font.Bold
                         elide: Text.ElideRight
                     }
@@ -103,7 +106,7 @@ Rectangle {
                         Layout.fillWidth: true
                         text: app.currentTrack.album || ""
                         color: Theme.textDim
-                        font.pixelSize: 12
+                        font.pixelSize: 13
                         elide: Text.ElideRight
                     }
                 }
@@ -118,15 +121,15 @@ Rectangle {
                     Layout.fillWidth: true
                     text: app.currentTrack.title || "Nichts wird abgespielt"
                     color: Theme.text
-                    font.pixelSize: 21
+                    font.pixelSize: 22
                     font.weight: Font.Bold
                     elide: Text.ElideRight
                 }
                 Text {
                     Layout.fillWidth: true
-                    text: [app.currentTrack.artist, app.currentTrack.album].filter(Boolean).join(" — ")
+                    text: [app.currentTrack.artist, app.currentTrack.album].filter(Boolean).join(" – ")
                     color: Theme.textMuted
-                    font.pixelSize: 14
+                    font.pixelSize: 15
                     elide: Text.ElideRight
                 }
             }
@@ -148,14 +151,14 @@ Rectangle {
                     Layout.fillWidth: true
                     Text {
                         text: app.formatTime(app.positionMs)
-                        color: Theme.textDim
+                        color: Theme.textMuted
                         font.pixelSize: 11
                         font.features: ({ "tnum": 1 })
                     }
                     Item { Layout.fillWidth: true }
                     Text {
                         text: app.formatTime(app.durationMs)
-                        color: Theme.textDim
+                        color: Theme.textMuted
                         font.pixelSize: 11
                         font.features: ({ "tnum": 1 })
                     }

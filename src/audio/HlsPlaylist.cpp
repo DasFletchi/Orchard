@@ -87,7 +87,8 @@ std::string HlsPlaylist::resolveUrl(const std::string& baseUrl, const std::strin
 }
 
 std::string HlsPlaylist::selectBestVariantUrl(const std::string& m3u8Text,
-                                              const std::string& baseUrl) {
+                                              const std::string& baseUrl,
+                                              int* bandwidthOut) {
   std::istringstream ss(m3u8Text);
   std::string line;
   int bestBandwidth = -1;
@@ -123,6 +124,7 @@ std::string HlsPlaylist::selectBestVariantUrl(const std::string& m3u8Text,
       expectUrl = false;
     }
   }
+  if (bandwidthOut) *bandwidthOut = bestBandwidth;
   return bestUrl;
 }
 

@@ -85,7 +85,7 @@ class AudioPlayer final : public QObject {
   qint64 durationMs_ = 0;
   std::atomic<qint64> seekBaseMs_{0};
   double volume_ = 0.85;
-  QString qualityLabel_ = QStringLiteral("AAC 256");
+  QString qualityLabel_ = QStringLiteral("AAC");
 
   std::unique_ptr<WidevineCdmHost> cdm_;
   std::string cdmStorageDir_;

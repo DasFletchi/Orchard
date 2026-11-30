@@ -1,5 +1,6 @@
 #include "AppleMusicClient.h"
 
+#include <QCryptographicHash>
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -33,6 +34,17 @@ QString formatBgColor(const QJsonObject& artwork) {
   return bg.startsWith(QLatin1Char('#')) ? bg : (QLatin1Char('#') + bg);
 }
 
+/// Personal library responses must never be reused across accounts. Scoping the
+/// cache key by the current music-user-token separates Alice's library from
+/// Bob's on the same machine (and after a sign-out/sign-in cycle).
+QString accountCacheScope(const TokenStore* tokens) {
+  const QString token = tokens ? tokens->musicUserToken() : QString();
+  if (token.isEmpty()) return QStringLiteral("anon");
+  const QByteArray digest =
+      QCryptographicHash::hash(token.toUtf8(), QCryptographicHash::Sha1).toHex().left(12);
+  return QStringLiteral("u") + QString::fromLatin1(digest);
+}
+
 TrackItem parseTrack(const QJsonObject& obj) {
   TrackItem t;
   t.id = obj.value(QStringLiteral("id")).toString();
@@ -54,7 +66,9 @@ TrackItem parseTrack(const QJsonObject& obj) {
   t.hasLyrics = attr.value(QStringLiteral("hasLyrics")).toBool(true);
 
   const QJsonObject art = attr.value(QStringLiteral("artwork")).toObject();
-  t.artworkUrl = formatArtwork(art, 320);
+  // Track art is only ever painted in small thumbnails (32–92 px); 160 px is
+  // still 2x for the largest of those and costs ~4x fewer pixels than 320 px.
+  t.artworkUrl = formatArtwork(art, 160);
   t.bgColorHex = formatBgColor(art);
 
   const QJsonArray previews = attr.value(QStringLiteral("previews")).toArray();
@@ -123,7 +137,10 @@ CollectionItem parseCollection(const QJsonObject& obj, int artSize = 480) {
 AppleMusicClient::AppleMusicClient(TokenStore* tokens, LocalCache* cache, QObject* parent)
     : QObject(parent), tokens_(tokens), cache_(cache) {}
 
+void AppleMusicClient::setSessionEpoch(quint64 epoch) { sessionEpoch_ = epoch; }
+
 void AppleMusicClient::asyncGet(const QString& path, const QString& cacheKey, JsonCallback cb) {
+  const quint64 epoch = sessionEpoch_;
   if (!cacheKey.isEmpty() && cache_) {
     if (const auto cached = cache_->get(cacheKey)) {
       cb(cached->toUtf8(), 200);
@@ -136,7 +153,7 @@ void AppleMusicClient::asyncGet(const QString& path, const QString& cacheKey, Js
 
   const std::string url = "https://amp-api.music.apple.com" + path.toStdString();
   QPointer<AppleMusicClient> self(this);
-  std::thread([self, url, cacheKey, devTok, userTok, cb = std::move(cb)]() {
+  std::thread([self, url, cacheKey, devTok, userTok, epoch, cb = std::move(cb)]() {
     HttpClient::HeaderList headers = {
         {"Authorization", "Bearer " + devTok.toStdString()},
         {"Origin", "https://music.apple.com"},
@@ -155,9 +172,13 @@ void AppleMusicClient::asyncGet(const QString& path, const QString& cacheKey, Js
     if (!QCoreApplication::instance()) return;
     QMetaObject::invokeMethod(
         QCoreApplication::instance(),
-        [self, bodyBytes, status, cacheKey, cb]() {
+        [self, bodyBytes, status, cacheKey, cb, epoch]() {
           if (!self) return;
-          if (status == 401 || status == 403) {
+          // Drop everything that belongs to a previous account/session.
+          if (epoch != self->sessionEpoch_) return;
+          // 403 also covers region locks, entitlements and rate limits, so it
+          // must not sign the user out; only 401 proves the session is invalid.
+          if (status == 401) {
             emit self->sessionInvalidated();
           }
           if (status >= 200 && status < 300 && !cacheKey.isEmpty() && self->cache_) {
@@ -171,7 +192,8 @@ void AppleMusicClient::asyncGet(const QString& path, const QString& cacheKey, Js
 
 void AppleMusicClient::fetchStorefront() {
   if (!tokens_->isSignedIn()) return;
-  asyncGet(QStringLiteral("/v1/me/storefront"), QStringLiteral("me:storefront"),
+  asyncGet(QStringLiteral("/v1/me/storefront"),
+           QStringLiteral("me:storefront:") + accountCacheScope(tokens_),
            [this](const QByteArray& body, long status) {
              if (status < 200 || status >= 300) return;
              const QJsonArray data =
@@ -223,7 +245,8 @@ void AppleMusicClient::fetchDiscoverCharts() {
 void AppleMusicClient::fetchLibraryRecentlyAdded() {
   if (!tokens_->isSignedIn()) return;
   asyncGet(QStringLiteral("/v1/me/library/recently-added?limit=25"),
-           QStringLiteral("lib:recent"), [this](const QByteArray& body, long status) {
+           QStringLiteral("lib:recent:") + accountCacheScope(tokens_),
+           [this](const QByteArray& body, long status) {
              if (status < 200 || status >= 300) return;
              QVector<CollectionItem> items;
              for (const auto& v :
@@ -236,7 +259,8 @@ void AppleMusicClient::fetchLibraryRecentlyAdded() {
 
 void AppleMusicClient::fetchLibraryAlbums() {
   if (!tokens_->isSignedIn()) return;
-  asyncGet(QStringLiteral("/v1/me/library/albums?limit=100"), QStringLiteral("lib:albums"),
+  asyncGet(QStringLiteral("/v1/me/library/albums?limit=100"),
+           QStringLiteral("lib:albums:") + accountCacheScope(tokens_),
            [this](const QByteArray& body, long status) {
              if (status < 200 || status >= 300) return;
              QVector<CollectionItem> albums;
@@ -250,7 +274,8 @@ void AppleMusicClient::fetchLibraryAlbums() {
 
 void AppleMusicClient::fetchLibrarySongs() {
   if (!tokens_->isSignedIn()) return;
-  asyncGet(QStringLiteral("/v1/me/library/songs?limit=100"), QStringLiteral("lib:songs"),
+  asyncGet(QStringLiteral("/v1/me/library/songs?limit=100"),
+           QStringLiteral("lib:songs:") + accountCacheScope(tokens_),
            [this](const QByteArray& body, long status) {
              if (status < 200 || status >= 300) return;
              QVector<TrackItem> songs;
@@ -264,7 +289,8 @@ void AppleMusicClient::fetchLibrarySongs() {
 
 void AppleMusicClient::fetchLibraryPlaylists() {
   if (!tokens_->isSignedIn()) return;
-  asyncGet(QStringLiteral("/v1/me/library/playlists?limit=100"), QStringLiteral("lib:playlists"),
+  asyncGet(QStringLiteral("/v1/me/library/playlists?limit=100"),
+           QStringLiteral("lib:playlists:") + accountCacheScope(tokens_),
            [this](const QByteArray& body, long status) {
              if (status < 200 || status >= 300) return;
              QVector<CollectionItem> playlists;
@@ -283,8 +309,15 @@ void AppleMusicClient::fetchCollectionDetail(const QString& id, bool isPlaylist,
                            ? QStringLiteral("/v1/me/library/%1/%2?include=tracks").arg(kind, id)
                            : QStringLiteral("/v1/catalog/%1/%2/%3").arg(sf, kind, id);
 
-  asyncGet(path, QStringLiteral("col:") + id, [this](const QByteArray& body, long status) {
-    if (status < 200 || status >= 300) return;
+  const QString cacheKey = isLibrary
+                               ? QStringLiteral("col:") + accountCacheScope(tokens_) +
+                                     QLatin1Char(':') + id
+                               : QStringLiteral("col:") + id;
+  asyncGet(path, cacheKey, [this, id](const QByteArray& body, long status) {
+    if (status < 200 || status >= 300) {
+      emit collectionDetailFailed(id);
+      return;
+    }
     const QJsonArray data =
         QJsonDocument::fromJson(body).object().value(QStringLiteral("data")).toArray();
     if (!data.isEmpty()) {

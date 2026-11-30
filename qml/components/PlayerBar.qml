@@ -29,6 +29,25 @@ Rectangle {
     height: compactMode ? 66 : 74
     color: Theme.sidebar
 
+    // Artwork-tinted ambience behind the left half of the player. The tint is
+    // decorative and sits under the controls, so contrast stays intact.
+    Rectangle {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: Math.min(340, parent.width * 0.42)
+        opacity: app.hasActiveTrack && (app.currentTrack.bgColor || "") !== "" ? 0.18 : 0.0
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop {
+                position: 0.0
+                color: (app.currentTrack.bgColor || "") !== "" ? app.currentTrack.bgColor : Theme.bg
+            }
+            GradientStop { position: 1.0; color: Theme.sidebar }
+        }
+        Behavior on opacity { NumberAnimation { duration: 400 } }
+    }
+
     // Top hairline divider (plus slim seek progress on compact 1/8-screen mode)
     Rectangle {
         anchors.top: parent.top
@@ -60,9 +79,9 @@ Rectangle {
     RowLayout {
         visible: !root.compactMode
         anchors.fill: parent
-        anchors.leftMargin: 14
-        anchors.rightMargin: 14
-        spacing: 14
+        anchors.leftMargin: 16
+        anchors.rightMargin: 16
+        spacing: 16
 
         // Left: Artwork + Track Info
         RowLayout {
@@ -88,7 +107,7 @@ Rectangle {
 
                 Text {
                     Layout.fillWidth: true
-                    text: app.hasActiveTrack ? (app.currentTrack.title || "") : "Orchard bereit"
+                    text: app.hasActiveTrack ? (app.currentTrack.title || "") : "Bereit"
                     color: Theme.text
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
@@ -98,9 +117,9 @@ Rectangle {
                     Layout.fillWidth: true
                     text: app.hasActiveTrack
                           ? (app.currentTrack.artist || "")
-                          : (app.hasWidevine ? "PipeWire · Widevine bereit" : "Nur Vorschau (CDM fehlt)")
+                          : (app.hasWidevine ? "Wiedergabe bereit" : "Nur Vorschau (Widevine fehlt)")
                     color: Theme.textMuted
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                     elide: Text.ElideRight
                 }
             }
@@ -110,7 +129,7 @@ Rectangle {
         ColumnLayout {
             id: wideCenterCol
             Layout.fillWidth: true
-            spacing: 3
+            spacing: 4
             onXChanged: Qt.callLater(root.updatePlayCenterX)
             onWidthChanged: Qt.callLater(root.updatePlayCenterX)
 
@@ -166,7 +185,7 @@ Rectangle {
 
                 Text {
                     text: app.formatTime(app.positionMs)
-                    color: Theme.textDim
+                    color: Theme.textMuted
                     font.pixelSize: 11
                     font.features: ({ "tnum": 1 })
                 }
@@ -181,7 +200,7 @@ Rectangle {
 
                 Text {
                     text: app.formatTime(app.durationMs)
-                    color: Theme.textDim
+                    color: Theme.textMuted
                     font.pixelSize: 11
                     font.features: ({ "tnum": 1 })
                 }
@@ -206,7 +225,7 @@ Rectangle {
                     anchors.centerIn: parent
                     text: app.qualityLabel
                     color: Theme.textMuted
-                    font.pixelSize: 10
+                    font.pixelSize: 11
                     font.weight: Font.Medium
                 }
             }

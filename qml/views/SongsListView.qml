@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import "../theme"
 import "../components"
@@ -10,27 +11,28 @@ Item {
     ListView {
         id: list
         anchors.fill: parent
-        anchors.leftMargin: 18
-        anchors.rightMargin: 18
+        anchors.leftMargin: 24
+        anchors.rightMargin: 24
         clip: true
-        topMargin: 16
-        bottomMargin: 28
+        topMargin: 24
+        bottomMargin: 32
         model: root.songs
+        ScrollBar.vertical: AppScrollBar { orientation: Qt.Vertical }
 
         header: RowLayout {
             width: list.width
-            height: 44
+            height: 48
             Text {
                 Layout.fillWidth: true
                 text: "Titel in deiner Mediathek"
                 color: Theme.text
-                font.pixelSize: 20
+                font.pixelSize: 22
                 font.weight: Font.Bold
             }
             Text {
                 text: root.songs.length + " Titel"
-                color: Theme.textDim
-                font.pixelSize: 12
+                color: Theme.textMuted
+                font.pixelSize: 13
                 font.features: ({ "tnum": 1 })
             }
         }
@@ -48,10 +50,101 @@ Item {
         }
     }
 
+    // Skeleton rows while the first library response is in flight.
+    Column {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: 24
+        anchors.rightMargin: 24
+        anchors.topMargin: 80
+        spacing: 8
+        visible: root.songs.length === 0 && app.libraryLoading && !app.libraryError
+
+        Text {
+            width: parent.width
+            text: "Titel werden geladen…"
+            color: Theme.textMuted
+            font.pixelSize: 13
+        }
+
+        Repeater {
+            model: 8
+            delegate: RowLayout {
+                width: parent.width
+                height: 52
+                spacing: 12
+                SkeletonBlock { Layout.preferredWidth: 36; Layout.preferredHeight: 36; cornerRadius: 5 }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    SkeletonBlock { Layout.preferredWidth: Math.round(parent.width * 0.34); Layout.preferredHeight: 12; cornerRadius: 4 }
+                    SkeletonBlock { Layout.preferredWidth: Math.round(parent.width * 0.22); Layout.preferredHeight: 10; cornerRadius: 4 }
+                }
+                SkeletonBlock { Layout.preferredWidth: 34; Layout.preferredHeight: 10; cornerRadius: 4 }
+            }
+        }
+    }
+
+    ColumnLayout {
+        anchors.centerIn: parent
+        width: Math.min(380, parent.width - 48)
+        spacing: 12
+        visible: root.songs.length === 0 && app.libraryError
+
+        Text {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            text: "Titel konnten nicht geladen werden."
+            color: Theme.textMuted
+            font.pixelSize: 13
+            wrapMode: Text.WordWrap
+        }
+
+        Rectangle {
+            id: retryBtn
+            Layout.alignment: Qt.AlignHCenter
+            implicitWidth: retryTxt.implicitWidth + 28
+            height: 32
+            radius: Theme.radiusSm
+            color: retryHover.hovered ? Theme.surfaceHover : Theme.surface
+            border.width: 1
+            border.color: Theme.border
+            activeFocusOnTab: true
+
+            Text {
+                id: retryTxt
+                anchors.centerIn: parent
+                text: "Erneut versuchen"
+                color: Theme.text
+                font.pixelSize: 13
+                font.weight: Font.Medium
+            }
+            HoverHandler { id: retryHover }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: app.refreshAll()
+            }
+            Keys.onPressed: (event) => {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                    app.refreshAll()
+                    event.accepted = true
+                }
+            }
+            FocusRing { target: retryBtn; targetRadius: retryBtn.radius }
+        }
+    }
+
     Text {
         anchors.centerIn: parent
-        visible: root.songs.length === 0
-        text: app.signedIn ? "Lade Titel…" : "Bitte mit Apple Music anmelden, um deine Titel zu sehen."
+        width: Math.min(380, parent.width - 48)
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+        visible: root.songs.length === 0 && !app.libraryLoading && !app.libraryError
+        text: app.signedIn
+              ? (app.songsLoaded ? "Noch keine Titel in deiner Mediathek." : "Keine Titel geladen.")
+              : "Bitte mit Apple Music anmelden, um deine Titel zu sehen."
         color: Theme.textMuted
         font.pixelSize: 13
     }

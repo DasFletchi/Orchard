@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import "../theme"
 
@@ -14,8 +15,9 @@ Item {
         topMargin: root.largeMode ? 48 : 14
         bottomMargin: root.largeMode ? 80 : 28
         model: app.lyrics
+        ScrollBar.vertical: AppScrollBar { orientation: Qt.Vertical }
 
-        highlightMoveDuration: 280
+        highlightMoveDuration: app.reduceMotion ? 0 : 280
         preferredHighlightBegin: height * 0.34
         preferredHighlightEnd: height * 0.45
         highlightRangeMode: app.lyricsSynced ? ListView.ApplyRange : ListView.NoHighlightRange
@@ -37,14 +39,20 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 wrapMode: Text.WordWrap
                 text: modelData.text || ""
-                font.pixelSize: root.largeMode ? (isActive ? 26 : 21) : (isActive ? 16 : 13.5)
+                font.pixelSize: root.largeMode ? (isActive ? 26 : 22) : (isActive ? 18 : 13)
                 font.weight: isActive ? Font.Bold : Font.Medium
                 lineHeight: 1.25
                 color: isActive ? Theme.text : (isPast ? Theme.textDim : Theme.textMuted)
-                opacity: isActive ? 1.0 : (lineHover.hovered ? 0.92 : (isPast ? 0.52 : 0.76))
+                opacity: isActive ? 1.0 : (lineHover.hovered ? 0.92 : (isPast ? 0.62 : 0.8))
 
-                Behavior on color { ColorAnimation { duration: 180 } }
-                Behavior on opacity { NumberAnimation { duration: 180 } }
+                Behavior on color {
+                    enabled: !app.reduceMotion
+                    ColorAnimation { duration: 180 }
+                }
+                Behavior on opacity {
+                    enabled: !app.reduceMotion
+                    NumberAnimation { duration: 180 }
+                }
             }
 
             HoverHandler { id: lineHover }
@@ -69,17 +77,20 @@ Item {
 
         Text {
             Layout.alignment: Qt.AlignHCenter
-            text: app.hasActiveTrack ? "Keine Lyrics verfügbar" : "Nichts wird abgespielt"
+            text: app.hasActiveTrack ? "Kein Songtext verfügbar" : "Nichts wird abgespielt"
             color: Theme.textMuted
-            font.pixelSize: root.largeMode ? 16 : 13
+            font.pixelSize: root.largeMode ? 18 : 13
             font.weight: Font.Medium
         }
         Text {
             Layout.alignment: Qt.AlignHCenter
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
             visible: !app.signedIn && app.hasActiveTrack
-            text: "Für vollständige Lyrics mit Apple Music anmelden."
+            text: "Für vollständige Songtexte mit Apple Music anmelden."
             color: Theme.textDim
-            font.pixelSize: 12
+            font.pixelSize: 13
         }
     }
 }

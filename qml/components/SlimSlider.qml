@@ -8,11 +8,13 @@ Item {
     property color fillColor: Theme.accent
     property color trackColor: Theme.border
     property bool showThumbOnHover: true
+    readonly property real step: 0.02
 
     signal moved(real newValue)
 
     implicitHeight: 18
     implicitWidth: 180
+    activeFocusOnTab: true
 
     property bool hovered: hoverHandler.hovered || dragArea.pressed
     property real visualValue: dragArea.pressed
@@ -22,7 +24,7 @@ Item {
     Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: parent.width
-        height: root.hovered ? root.barHeight + 2 : root.barHeight
+        height: root.hovered || root.activeFocus ? root.barHeight + 2 : root.barHeight
         radius: height / 2
         color: root.trackColor
         Behavior on height { NumberAnimation { duration: 100 } }
@@ -36,7 +38,7 @@ Item {
     }
 
     Rectangle {
-        visible: root.showThumbOnHover && root.hovered
+        visible: root.showThumbOnHover && (root.hovered || root.activeFocus)
         width: 11
         height: 11
         radius: 6
@@ -59,5 +61,21 @@ Item {
                 root.moved(Math.max(0.0, Math.min(1.0, mouse.x / Math.max(1, width))))
             }
         }
+    }
+
+    Keys.onPressed: (event) => {
+        let next = root.value
+        if (event.key === Qt.Key_Left || event.key === Qt.Key_Down) next -= root.step
+        else if (event.key === Qt.Key_Right || event.key === Qt.Key_Up) next += root.step
+        else if (event.key === Qt.Key_Home) next = 0.0
+        else if (event.key === Qt.Key_End) next = 1.0
+        else return
+        root.moved(Math.max(0.0, Math.min(1.0, next)))
+        event.accepted = true
+    }
+
+    FocusRing {
+        target: root
+        targetRadius: 4
     }
 }

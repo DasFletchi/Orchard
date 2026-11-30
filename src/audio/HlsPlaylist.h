@@ -36,9 +36,11 @@ struct HlsMediaPlaylist {
 class HlsPlaylist {
  public:
   /// Picks the best AAC / audio stream URL from an HLS master playlist, or returns
-  /// empty if the input is already a media playlist.
+  /// empty if the input is already a media playlist. Optionally reports the
+  /// selected variant's BANDWIDTH so the UI can name the real bitrate.
   static std::string selectBestVariantUrl(const std::string& m3u8Text,
-                                          const std::string& baseUrl);
+                                          const std::string& baseUrl,
+                                          int* bandwidthOut = nullptr);
 
   static HlsMediaPlaylist parseMediaPlaylist(const std::string& m3u8Text,
                                              const std::string& baseUrl);

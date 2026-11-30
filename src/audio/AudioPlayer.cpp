@@ -58,6 +58,14 @@ GstElement* createPreferredAudioSink() {
   return gst_element_factory_make("autoaudiosink", "orchard-sink");
 }
 
+/// Names the bitrate that was actually selected instead of always claiming 256.
+QString qualityLabelForBandwidth(int bitsPerSecond) {
+  if (bitsPerSecond >= 200000) return QStringLiteral("AAC 256");
+  if (bitsPerSecond >= 100000) return QStringLiteral("AAC 128");
+  if (bitsPerSecond >= 48000) return QStringLiteral("AAC 64");
+  return QStringLiteral("AAC");
+}
+
 HttpClient::HeaderList buildAppleHeaders(const QString& devToken, const QString& userToken) {
   return {
       {"Authorization", "Bearer " + devToken.toStdString()},
@@ -262,7 +270,9 @@ void AudioPlayer::playAppleTrack(const QString& songId,
 
     std::string mediaPlaylistUrl = playlistUrl.toStdString();
     std::string m3u8Text = m3u8Resp.text();
-    const std::string variantUrl = HlsPlaylist::selectBestVariantUrl(m3u8Text, mediaPlaylistUrl);
+    int variantBandwidth = 0;
+    const std::string variantUrl =
+        HlsPlaylist::selectBestVariantUrl(m3u8Text, mediaPlaylistUrl, &variantBandwidth);
     if (!variantUrl.empty()) {
       HttpResponse varResp = HttpClient::get(variantUrl, {}, &cancel);
       if (aborted() || !varResp.ok()) return;
@@ -405,9 +415,10 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       return;
     }
 
-    QMetaObject::invokeMethod(this, [this, totalMs] {
+    const QString qualityLabel = qualityLabelForBandwidth(variantBandwidth);
+    QMetaObject::invokeMethod(this, [this, totalMs, qualityLabel] {
       durationMs_ = totalMs;
-      qualityLabel_ = QStringLiteral("AAC 256");
+      qualityLabel_ = qualityLabel;
       emit durationChanged(totalMs);
       emit qualityChanged(qualityLabel_);
       setState(PlaybackState::Playing);
@@ -604,19 +615,29 @@ void AudioPlayer::teardownPipeline() {
 }
 
 void AudioPlayer::pause() {
-  std::lock_guard<std::mutex> lock(gstMutex_);
-  if (gst_->pipeline && state_ == PlaybackState::Playing) {
-    gst_element_set_state(gst_->pipeline, GST_STATE_PAUSED);
-    setState(PlaybackState::Paused);
+  bool changed = false;
+  {
+    std::lock_guard<std::mutex> lock(gstMutex_);
+    if (gst_->pipeline && state_ == PlaybackState::Playing) {
+      gst_element_set_state(gst_->pipeline, GST_STATE_PAUSED);
+      changed = true;
+    }
   }
+  // Emit outside the lock: QML slots may read position/duration, which takes
+  // the same mutex and would deadlock when the signal is emitted under it.
+  if (changed) setState(PlaybackState::Paused);
 }
 
 void AudioPlayer::resume() {
-  std::lock_guard<std::mutex> lock(gstMutex_);
-  if (gst_->pipeline && state_ == PlaybackState::Paused) {
-    gst_element_set_state(gst_->pipeline, GST_STATE_PLAYING);
-    setState(PlaybackState::Playing);
+  bool changed = false;
+  {
+    std::lock_guard<std::mutex> lock(gstMutex_);
+    if (gst_->pipeline && state_ == PlaybackState::Paused) {
+      gst_element_set_state(gst_->pipeline, GST_STATE_PLAYING);
+      changed = true;
+    }
   }
+  if (changed) setState(PlaybackState::Playing);
 }
 
 void AudioPlayer::togglePlayPause() {

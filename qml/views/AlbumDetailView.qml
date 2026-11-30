@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import "../theme"
 import "../components"
@@ -8,16 +9,35 @@ Item {
     property var collection: app.activeCollection
     readonly property var trackList: collection.tracks || []
     readonly property bool narrow: width < 540
+    readonly property bool loading: collection.loading === true && collection.error !== true
+
+    // Ambient tint from the album's dominant cover color, behind the header.
+    Rectangle {
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: Math.min(320, parent.height * 0.55)
+        opacity: (collection.bgColor || "") !== "" ? 0.16 : 0.0
+        gradient: Gradient {
+            GradientStop {
+                position: 0.0
+                color: (collection.bgColor || "") !== "" ? collection.bgColor : Theme.bg
+            }
+            GradientStop { position: 1.0; color: Theme.bg }
+        }
+    }
 
     ListView {
         id: list
         anchors.fill: parent
-        anchors.leftMargin: 18
-        anchors.rightMargin: 18
+        anchors.leftMargin: 24
+        anchors.rightMargin: 24
         clip: true
-        topMargin: 16
-        bottomMargin: 28
+        topMargin: 24
+        bottomMargin: 32
+        visible: !root.loading
         model: root.trackList
+        ScrollBar.vertical: AppScrollBar { orientation: Qt.Vertical }
 
         header: ColumnLayout {
             width: list.width
@@ -26,8 +46,8 @@ Item {
             GridLayout {
                 Layout.fillWidth: true
                 columns: root.narrow ? 1 : 2
-                columnSpacing: 20
-                rowSpacing: 14
+                columnSpacing: 24
+                rowSpacing: 16
 
                 CoverArt {
                     Layout.preferredWidth: root.narrow ? 128 : 168
@@ -42,17 +62,11 @@ Item {
                     spacing: 4
 
                     Text {
-                        visible: (root.collection.genre || "") !== "" || (root.collection.releaseYear || "") !== ""
-                        text: [root.collection.genre, root.collection.releaseYear].filter(Boolean).join(" · ")
-                        color: Theme.accent
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                    }
-
-                    Text {
                         Layout.fillWidth: true
-                        text: root.collection.title || "Lade…"
-                        color: Theme.text
+                        text: root.collection.error === true
+                              ? "Album nicht verfügbar"
+                              : (root.collection.title || "")
+                        color: root.collection.error === true ? Theme.danger : Theme.text
                         font.pixelSize: root.narrow ? 18 : 22
                         font.weight: Font.Bold
                         wrapMode: Text.WordWrap
@@ -60,21 +74,34 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
+                        visible: (root.collection.subtitle || "") !== ""
                         text: root.collection.subtitle || ""
                         color: Theme.textMuted
-                        font.pixelSize: 14
+                        font.pixelSize: 15
+                        elide: Text.ElideRight
+                    }
+
+                    // Genre and year belong under the title, not as an eyebrow.
+                    Text {
+                        Layout.fillWidth: true
+                        visible: [root.collection.genre, root.collection.releaseYear].filter(Boolean).length > 0
+                        text: [root.collection.genre, root.collection.releaseYear].filter(Boolean).join(", ")
+                        color: Theme.textMuted
+                        font.pixelSize: 13
                         elide: Text.ElideRight
                     }
 
                     RowLayout {
-                        Layout.topMargin: 8
-                        spacing: 10
+                        Layout.topMargin: 12
+                        spacing: 12
 
                         Rectangle {
+                            id: playBtn
                             implicitWidth: playLbl.implicitWidth + 28
                             height: 32
                             radius: Theme.radiusSm
-                            color: pHov.hovered ? "#ff3b56" : Theme.accent
+                            color: pHov.hovered ? Theme.accentFillHover : Theme.accentFill
+                            activeFocusOnTab: true
                             RowLayout {
                                 anchors.centerIn: parent
                                 spacing: 6
@@ -99,15 +126,28 @@ Item {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: app.playCollection(root.collection, false)
                             }
+                            Keys.onPressed: (event) => {
+                                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                    app.playCollection(root.collection, false)
+                                    event.accepted = true
+                                }
+                            }
+                            FocusRing {
+                                target: playBtn
+                                targetRadius: playBtn.radius
+                                ringColor: Theme.focusRingOnAccent
+                            }
                         }
 
                         Rectangle {
+                            id: shuffleBtn
                             implicitWidth: shufLbl.implicitWidth + 24
                             height: 32
                             radius: Theme.radiusSm
                             color: sHov.hovered ? Theme.surfaceHover : Theme.surface
                             border.width: 1
                             border.color: Theme.border
+                            activeFocusOnTab: true
                             Text {
                                 id: shufLbl
                                 anchors.centerIn: parent
@@ -122,6 +162,13 @@ Item {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: app.playCollection(root.collection, true)
                             }
+                            Keys.onPressed: (event) => {
+                                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                    app.playCollection(root.collection, true)
+                                    event.accepted = true
+                                }
+                            }
+                            FocusRing { target: shuffleBtn; targetRadius: shuffleBtn.radius }
                         }
                     }
                 }
@@ -145,6 +192,112 @@ Item {
             isPlaying: app.isPlaying
             onPlayClicked: app.playTrackFromList(root.trackList, index)
             onQueueAddClicked: app.addToQueue(modelData)
+        }
+    }
+
+    // Skeleton header while the album request is in flight.
+    ColumnLayout {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: 24
+        anchors.rightMargin: 24
+        anchors.topMargin: 24
+        spacing: 16
+        visible: root.loading
+
+        Text {
+            text: "Album wird geladen…"
+            color: Theme.textMuted
+            font.pixelSize: 13
+        }
+
+        RowLayout {
+            spacing: 24
+            SkeletonBlock {
+                Layout.preferredWidth: root.narrow ? 128 : 168
+                Layout.preferredHeight: root.narrow ? 128 : 168
+                cornerRadius: Theme.radiusLg
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                SkeletonBlock { Layout.fillWidth: true; Layout.maximumWidth: 320; Layout.preferredHeight: 24; cornerRadius: 4 }
+                SkeletonBlock { Layout.preferredWidth: 180; Layout.preferredHeight: 14; cornerRadius: 4 }
+                SkeletonBlock { Layout.preferredWidth: 120; Layout.preferredHeight: 11; cornerRadius: 4 }
+                SkeletonBlock { Layout.topMargin: 8; Layout.preferredWidth: 132; Layout.preferredHeight: 32; cornerRadius: Theme.radiusSm }
+            }
+        }
+
+        Repeater {
+            model: 7
+            delegate: RowLayout {
+                Layout.fillWidth: true
+                height: 44
+                spacing: 12
+                SkeletonBlock { Layout.preferredWidth: 20; Layout.preferredHeight: 10; cornerRadius: 4 }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    SkeletonBlock { Layout.preferredWidth: Math.round(parent.width * 0.32); Layout.preferredHeight: 12; cornerRadius: 4 }
+                    SkeletonBlock { Layout.preferredWidth: Math.round(parent.width * 0.2); Layout.preferredHeight: 10; cornerRadius: 4 }
+                }
+                SkeletonBlock { Layout.preferredWidth: 34; Layout.preferredHeight: 10; cornerRadius: 4 }
+            }
+        }
+    }
+
+    ColumnLayout {
+        anchors.centerIn: parent
+        width: Math.min(340, parent.width - 40)
+        spacing: 10
+        visible: root.collection.error === true
+
+        Text {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            text: "Album konnte nicht geladen werden."
+            color: Theme.textMuted
+            font.pixelSize: 13
+            wrapMode: Text.WordWrap
+        }
+
+        Rectangle {
+            id: retryBtn
+            Layout.alignment: Qt.AlignHCenter
+            implicitWidth: retryTxt.implicitWidth + 28
+            height: 32
+            radius: Theme.radiusSm
+            color: retryHover.hovered ? Theme.surfaceHover : Theme.surface
+            border.width: 1
+            border.color: Theme.border
+            activeFocusOnTab: true
+
+            Text {
+                id: retryTxt
+                anchors.centerIn: parent
+                text: "Erneut versuchen"
+                color: Theme.text
+                font.pixelSize: 13
+                font.weight: Font.Medium
+            }
+            HoverHandler { id: retryHover }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: app.openCollection(root.collection.id,
+                                              !!root.collection.isPlaylist,
+                                              !!root.collection.isLibrary)
+            }
+            Keys.onPressed: (event) => {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                    app.openCollection(root.collection.id,
+                                       !!root.collection.isPlaylist,
+                                       !!root.collection.isLibrary)
+                    event.accepted = true
+                }
+            }
+            FocusRing { target: retryBtn; targetRadius: retryBtn.radius }
         }
     }
 }

@@ -1,6 +1,7 @@
 #include "TokenStore.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -110,6 +111,21 @@ QString fetchPublicDeveloperToken(QString* errorOut) {
   return jwtMatch.captured(1);
 }
 
+/// Apple rotates the public MusicKit JWT regularly. Re-downloading Apple's
+/// multi-megabyte JS bundle on every launch just to grab the same token is
+/// wasted startup time, so only refresh once the token is close to expiry.
+bool developerTokenIsFresh(const QString& token, qint64 minRemainingSeconds = 12 * 3600) {
+  const QStringList parts = token.split(QLatin1Char('.'));
+  if (parts.size() < 2) return false;
+
+  const QByteArray payload = QByteArray::fromBase64(
+      parts.at(1).toLatin1(),
+      QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+  const QJsonObject claims = QJsonDocument::fromJson(payload).object();
+  const double expiresAt = claims.value(QStringLiteral("exp")).toDouble(0);
+  return expiresAt > static_cast<double>(QDateTime::currentSecsSinceEpoch() + minRemainingSeconds);
+}
+
 }  // namespace
 
 bool TokenStore::refreshDeveloperTokenSync(QString* errorOut) {
@@ -121,7 +137,9 @@ bool TokenStore::refreshDeveloperTokenSync(QString* errorOut) {
   return true;
 }
 
-void TokenStore::refreshDeveloperTokenAsync() {
+void TokenStore::refreshDeveloperTokenAsync(bool force) {
+  if (!force && developerTokenIsFresh(developerToken_)) return;
+
   QPointer<TokenStore> self(this);
   std::thread([self]() {
     QString err;
@@ -132,10 +150,9 @@ void TokenStore::refreshDeveloperTokenAsync() {
         [self, tok, err]() {
           if (!self) return;
           if (!tok.isEmpty()) {
-            const bool changed = (tok != self->developerToken_);
             self->developerToken_ = tok;
             self->saveToDisk();
-            if (changed) emit self->credentialsChanged();
+            emit self->credentialsChanged();
           } else if (!err.isEmpty()) {
             emit self->loginFailed(err);
           }
@@ -168,10 +185,15 @@ void TokenStore::launchInteractiveLogin() {
   }
 
   auto* proc = new QProcess(this);
+  connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+    if (error != QProcess::FailedToStart) return;
+    proc->deleteLater();
+    emit loginFailed(QStringLiteral("Der Anmeldehelfer konnte nicht gestartet werden."));
+  });
   connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
           [this, proc](int exitCode, QProcess::ExitStatus) {
             const QString out = QString::fromUtf8(proc->readAllStandardOutput());
-            const QString err = QString::fromUtf8(proc->readAllStandardError());
+            const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
             proc->deleteLater();
 
             const QRegularExpression tokRe(QStringLiteral(R"(MEDIA_USER_TOKEN=([^\r\n]+))"));
@@ -182,6 +204,8 @@ void TokenStore::launchInteractiveLogin() {
             }
             if (exitCode != 0) {
               emit loginFailed(err.isEmpty() ? QStringLiteral("Anmeldung abgebrochen.") : err);
+            } else {
+              emit loginFailed(QStringLiteral("Anmeldung abgebrochen."));
             }
           });
   QStringList args;

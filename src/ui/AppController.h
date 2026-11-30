@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
@@ -26,8 +27,14 @@ class AppController final : public QObject {
   Q_PROPERTY(QString storefront READ storefront NOTIFY authChanged)
 
   Q_PROPERTY(QVariantList chartAlbums READ chartAlbums NOTIFY catalogChanged)
+  Q_PROPERTY(bool chartsLoading READ chartsLoading NOTIFY catalogChanged)
+  Q_PROPERTY(bool chartsError READ chartsError NOTIFY catalogChanged)
   Q_PROPERTY(QVariantList chartPlaylists READ chartPlaylists NOTIFY catalogChanged)
   Q_PROPERTY(QVariantList chartTracks READ chartTracks NOTIFY catalogChanged)
+  Q_PROPERTY(bool songsLoaded READ songsLoaded NOTIFY libraryChanged)
+  Q_PROPERTY(bool libraryLoading READ libraryLoading NOTIFY libraryChanged)
+  Q_PROPERTY(bool libraryError READ libraryError NOTIFY libraryChanged)
+  Q_PROPERTY(bool reduceMotion READ reduceMotion CONSTANT)
   Q_PROPERTY(QVariantList recentLibrary READ recentLibrary NOTIFY libraryChanged)
   Q_PROPERTY(QVariantList libraryAlbums READ libraryAlbums NOTIFY libraryChanged)
   Q_PROPERTY(QVariantList librarySongs READ librarySongs NOTIFY libraryChanged)
@@ -35,6 +42,8 @@ class AppController final : public QObject {
   Q_PROPERTY(QVariantMap activeCollection READ activeCollection NOTIFY activeCollectionChanged)
 
   Q_PROPERTY(QString searchQuery READ searchQuery NOTIFY searchChanged)
+  Q_PROPERTY(bool searchLoading READ searchLoading NOTIFY searchChanged)
+  Q_PROPERTY(bool searchError READ searchError NOTIFY searchChanged)
   Q_PROPERTY(QVariantList searchTracks READ searchTracks NOTIFY searchChanged)
   Q_PROPERTY(QVariantList searchAlbums READ searchAlbums NOTIFY searchChanged)
   Q_PROPERTY(QVariantList searchPlaylists READ searchPlaylists NOTIFY searchChanged)
@@ -73,8 +82,14 @@ class AppController final : public QObject {
   QString storefront() const;
 
   QVariantList chartAlbums() const { return chartAlbums_; }
+  bool chartsLoading() const { return chartsLoading_; }
+  bool chartsError() const { return chartsError_; }
   QVariantList chartPlaylists() const { return chartPlaylists_; }
   QVariantList chartTracks() const { return chartTracks_; }
+  bool songsLoaded() const { return songsLoaded_; }
+  bool libraryLoading() const { return libraryLoading_; }
+  bool libraryError() const { return libraryError_; }
+  bool reduceMotion() const { return reduceMotion_; }
   QVariantList recentLibrary() const { return recentLibrary_; }
   QVariantList libraryAlbums() const { return libraryAlbums_; }
   QVariantList librarySongs() const { return librarySongs_; }
@@ -82,6 +97,8 @@ class AppController final : public QObject {
   QVariantMap activeCollection() const { return activeCollection_; }
 
   QString searchQuery() const { return searchQuery_; }
+  bool searchLoading() const { return searchLoading_; }
+  bool searchError() const { return searchError_; }
   QVariantList searchTracks() const { return searchTracks_; }
   QVariantList searchAlbums() const { return searchAlbums_; }
   QVariantList searchPlaylists() const { return searchPlaylists_; }
@@ -172,6 +189,10 @@ class AppController final : public QObject {
 
  private:
   void startQueueIndex(int idx);
+  void noteLibraryResponse(const QString& key);
+  void clearAccountState();
+  void restartLoadedTrack();
+  void clearPlaybackState();
   void updateActiveLyric(qint64 posMs);
   void showStatus(const QString& msg);
   void syncDiscord();
@@ -184,15 +205,33 @@ class AppController final : public QObject {
   DiscordRpc* discord_ = nullptr;
 
   QVariantList chartAlbums_;
+  bool chartsLoading_ = false;
+  bool chartsError_ = false;
+  quint64 chartsLoadEpoch_ = 0;
   QVariantList chartPlaylists_;
   QVariantList chartTracks_;
+  bool songsLoaded_ = false;
+  bool libraryLoading_ = false;
+  bool libraryError_ = false;
+  int libraryPending_ = 0;
+  QSet<QString> libraryCompleted_;
+  bool reduceMotion_ = false;
+  quint64 libraryLoadEpoch_ = 0;
+  bool sessionRecoveryInFlight_ = false;
+  bool sessionRecoveryAttempted_ = false;
+  QString lastUserToken_;
+  quint64 sessionEpoch_ = 0;
   QVariantList recentLibrary_;
   QVariantList libraryAlbums_;
   QVariantList librarySongs_;
   QVariantList libraryPlaylists_;
   QVariantMap activeCollection_;
+  quint64 collectionLoadEpoch_ = 0;
 
   QString searchQuery_;
+  bool searchLoading_ = false;
+  bool searchError_ = false;
+  quint64 searchLoadEpoch_ = 0;
   QVariantList searchTracks_;
   QVariantList searchAlbums_;
   QVariantList searchPlaylists_;

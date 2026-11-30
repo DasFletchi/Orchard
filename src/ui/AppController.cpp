@@ -1,8 +1,11 @@
 #include "AppController.h"
 
+#include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRandomGenerator>
+#include <QSettings>
+#include <QRegularExpression>
 #include <QTimer>
 
 #include <algorithm>
@@ -18,7 +21,10 @@ namespace {
 
 QVariantMap trackToMap(const TrackItem& t) {
   QString hiResArt = t.artworkUrl;
-  hiResArt.replace(QStringLiteral("320x320"), QStringLiteral("900x900"));
+  // Track art may be inherited from the album (480 px) or be our 160 px
+  // thumbnail, so swap whichever size token the URL carries for the hero size.
+  static const QRegularExpression artSizeRe(QStringLiteral("(\\d{2,4})x(\\d{2,4})"));
+  hiResArt.replace(artSizeRe, QStringLiteral("900x900"));
 
   return {
       {QStringLiteral("id"), t.id},
@@ -60,6 +66,15 @@ QVariantMap collectionToMap(const CollectionItem& c) {
   };
 }
 
+bool desktopPrefersReducedMotion() {
+  // KDE stores 0 when the user disabled animations system-wide.
+  QSettings settings(QDir::homePath() + QStringLiteral("/.config/kdeglobals"),
+                     QSettings::IniFormat);
+  const double factor =
+      settings.value(QStringLiteral("KDE/AnimationDurationFactor"), 1.0).toDouble();
+  return factor <= 0.0;
+}
+
 template <typename T, typename Fn>
 QVariantList toVariantList(const QVector<T>& items, Fn&& fn) {
   QVariantList out;
@@ -79,9 +94,11 @@ AppController::AppController(QObject* parent)
       api_(new AppleMusicClient(tokens_, cache_, this)),
       player_(new AudioPlayer(this)),
       mpris_(new MprisController(this, this)),
-      discord_(new DiscordRpc(this)) {
+      discord_(new DiscordRpc(this)),
+      reduceMotion_(desktopPrefersReducedMotion()) {
   cache_->open();
   tokens_->loadFromDisk();
+  lastUserToken_ = tokens_->musicUserToken();
 
   if (const auto cfgStr = cache_->get(QStringLiteral("settings:app"))) {
     const QJsonObject cfg = QJsonDocument::fromJson(cfgStr->toUtf8()).object();
@@ -104,15 +121,32 @@ AppController::AppController(QObject* parent)
   }
 
   connect(tokens_, &TokenStore::credentialsChanged, this, [this]() {
+    sessionRecoveryInFlight_ = false;
+
+    // Drop late responses and scoped cache entries from the previous account.
+    const QString userToken = tokens_->musicUserToken();
+    if (userToken != lastUserToken_) {
+      lastUserToken_ = userToken;
+      api_->setSessionEpoch(++sessionEpoch_);
+      // A manual token paste / account switch must not keep the old library.
+      // signOut() already cleared synchronously before emptying the token.
+      if (!userToken.isEmpty()) clearAccountState();
+    }
+
     player_->setCredentials(tokens_->developerToken(), tokens_->musicUserToken());
     emit authChanged();
     refreshAll();
   });
-  connect(tokens_, &TokenStore::loginFailed, this, &AppController::showStatus);
+  connect(tokens_, &TokenStore::loginFailed, this, [this](const QString& err) {
+    sessionRecoveryInFlight_ = false;
+    showStatus(err);
+  });
 
   connect(api_, &AppleMusicClient::discoverChartsLoaded, this,
           [this](const QVector<CollectionItem>& albums, const QVector<CollectionItem>& playlists,
                  const QVector<TrackItem>& topTracks) {
+            chartsLoading_ = false;
+            chartsError_ = false;
             chartAlbums_ = toVariantList(albums, [](const auto& a) { return collectionToMap(a); });
             chartPlaylists_ =
                 toVariantList(playlists, [](const auto& p) { return collectionToMap(p); });
@@ -122,24 +156,34 @@ AppController::AppController(QObject* parent)
 
   connect(api_, &AppleMusicClient::libraryRecentlyAddedLoaded, this,
           [this](const QVector<CollectionItem>& items) {
+            if (!tokens_->isSignedIn()) return;
+            noteLibraryResponse(QStringLiteral("recent"));
             recentLibrary_ = toVariantList(items, [](const auto& c) { return collectionToMap(c); });
             emit libraryChanged();
           });
 
   connect(api_, &AppleMusicClient::libraryAlbumsLoaded, this,
           [this](const QVector<CollectionItem>& albums) {
+            if (!tokens_->isSignedIn()) return;
+            noteLibraryResponse(QStringLiteral("albums"));
             libraryAlbums_ = toVariantList(albums, [](const auto& c) { return collectionToMap(c); });
             emit libraryChanged();
           });
 
   connect(api_, &AppleMusicClient::librarySongsLoaded, this,
           [this](const QVector<TrackItem>& songs) {
+            if (!tokens_->isSignedIn()) return;
+            noteLibraryResponse(QStringLiteral("songs"));
+            libraryError_ = false;
+            songsLoaded_ = true;
             librarySongs_ = toVariantList(songs, [](const auto& t) { return trackToMap(t); });
             emit libraryChanged();
           });
 
   connect(api_, &AppleMusicClient::libraryPlaylistsLoaded, this,
           [this](const QVector<CollectionItem>& playlists) {
+            if (!tokens_->isSignedIn()) return;
+            noteLibraryResponse(QStringLiteral("playlists"));
             libraryPlaylists_ =
                 toVariantList(playlists, [](const auto& c) { return collectionToMap(c); });
             emit libraryChanged();
@@ -147,13 +191,31 @@ AppController::AppController(QObject* parent)
 
   connect(api_, &AppleMusicClient::collectionDetailLoaded, this,
           [this](const CollectionItem& col) {
+            const QString requestedId =
+                activeCollection_.value(QStringLiteral("id")).toString();
+            // A slow earlier request must not replace the album opened later,
+            // and nothing may repopulate the page after sign-out cleared it.
+            if (requestedId.isEmpty() || requestedId != col.id) return;
+            ++collectionLoadEpoch_;
             activeCollection_ = collectionToMap(col);
             emit activeCollectionChanged();
           });
 
+  connect(api_, &AppleMusicClient::collectionDetailFailed, this, [this](const QString& id) {
+    if (activeCollection_.value(QStringLiteral("id")).toString() != id) return;
+    ++collectionLoadEpoch_;
+    // A cached copy was already delivered; keep showing it.
+    if (!activeCollection_.value(QStringLiteral("title")).toString().isEmpty()) return;
+    activeCollection_[QStringLiteral("loading")] = false;
+    activeCollection_[QStringLiteral("error")] = true;
+    emit activeCollectionChanged();
+  });
+
   connect(api_, &AppleMusicClient::searchResultsLoaded, this,
           [this](const QString& q, const SearchResults& res) {
             if (q != searchQuery_) return;
+            searchLoading_ = false;
+            searchError_ = false;
             searchTracks_ = toVariantList(res.tracks, [](const auto& t) { return trackToMap(t); });
             searchAlbums_ =
                 toVariantList(res.albums, [](const auto& a) { return collectionToMap(a); });
@@ -165,7 +227,7 @@ AppController::AppController(QObject* parent)
   connect(api_, &AppleMusicClient::lyricsLoaded, this,
           [this](const QString& trackId, const QVector<LyricLine>& lines, bool isSynced) {
             const QString curCat = currentTrack_.value(QStringLiteral("catalogId")).toString();
-            if (trackId != curCat && !curCat.isEmpty()) return;
+            if (curCat.isEmpty() || trackId != curCat) return;
 
             QVariantList list;
             list.reserve(lines.size());
@@ -184,7 +246,23 @@ AppController::AppController(QObject* parent)
           });
 
   connect(api_, &AppleMusicClient::sessionInvalidated, this, [this]() {
-    showStatus(QStringLiteral("Apple-Session abgelaufen — bitte neu anmelden."));
+    if (sessionRecoveryInFlight_) return;
+
+    // Refresh the public JWT once per session even if its expiry looks fine:
+    // Apple can revoke it early. If a freshly fetched token is still rejected,
+    // the Apple account session itself is gone.
+    if (!sessionRecoveryAttempted_) {
+      sessionRecoveryAttempted_ = true;
+      sessionRecoveryInFlight_ = true;
+      showStatus(QStringLiteral("Apple-Sitzung wird erneuert…"));
+      tokens_->refreshDeveloperTokenAsync(true);
+      return;
+    }
+
+    if (tokens_->isSignedIn()) {
+      signOut();
+    }
+    showStatus(QStringLiteral("Apple-Sitzung abgelaufen, bitte neu anmelden."));
   });
   connect(api_, &AppleMusicClient::requestFailed, this, &AppController::showStatus);
 
@@ -297,35 +375,102 @@ void AppController::setVinylSize(int px) {
 void AppController::bootstrap() {
   if (tokens_->developerToken().isEmpty()) {
     tokens_->refreshDeveloperTokenAsync();
-  } else {
-    player_->setCredentials(tokens_->developerToken(), tokens_->musicUserToken());
-    emit authChanged();
-    refreshAll();
-    // Refresh the public web developer token quietly in case cached JWT rotated.
-    tokens_->refreshDeveloperTokenAsync();
+    return;
   }
+
+  player_->setCredentials(tokens_->developerToken(), tokens_->musicUserToken());
+  emit authChanged();
+  refreshAll();
+
+  // A cached JWT that is still valid skips Apple's multi-megabyte web bundle
+  // download entirely. Only an actual token rotation triggers one more reload.
+  tokens_->refreshDeveloperTokenAsync();
 }
 
-void AppController::loginWithApple() { tokens_->launchInteractiveLogin(); }
+void AppController::loginWithApple() {
+  sessionRecoveryAttempted_ = false;
+  showStatus(QStringLiteral("Anmeldefenster geöffnet…"));
+  tokens_->launchInteractiveLogin();
+}
 
 void AppController::setManualUserToken(const QString& token) {
-  if (token.trimmed().isEmpty()) return;
-  tokens_->setMusicUserToken(token);
+  const QString cleaned = token.trimmed();
+  if (cleaned.isEmpty()) {
+    showStatus(QStringLiteral("Kein Token eingegeben."));
+    return;
+  }
+  if (cleaned.size() < 32) {
+    showStatus(QStringLiteral("Der Token sieht zu kurz aus."));
+    return;
+  }
+  sessionRecoveryAttempted_ = false;
+  tokens_->setMusicUserToken(cleaned);
+  showStatus(QStringLiteral("Token gespeichert, Mediathek wird geladen."));
 }
 
-void AppController::signOut() {
+void AppController::clearAccountState() {
   player_->stop();
-  tokens_->clearUserSession();
+
+  songsLoaded_ = false;
+  libraryLoading_ = false;
+  libraryError_ = false;
+  libraryPending_ = 0;
+  libraryCompleted_.clear();
+  ++libraryLoadEpoch_;
+  sessionRecoveryAttempted_ = false;
+  sessionRecoveryInFlight_ = false;
   recentLibrary_.clear();
   libraryAlbums_.clear();
   librarySongs_.clear();
   libraryPlaylists_.clear();
   emit libraryChanged();
+
+  searchQuery_.clear();
+  searchLoading_ = false;
+  searchError_ = false;
+  ++searchLoadEpoch_;
+  searchTracks_.clear();
+  searchAlbums_.clear();
+  searchPlaylists_.clear();
+  emit searchChanged();
+
+  activeCollection_.clear();
+  ++collectionLoadEpoch_;
+  emit activeCollectionChanged();
+
+  queue_.clear();
+  queueIndex_ = -1;
+  emit queueChanged();
+  clearPlaybackState();
+}
+
+void AppController::signOut() {
+  clearAccountState();
+  tokens_->clearUserSession();
+  showStatus(QStringLiteral("Abgemeldet."));
 }
 
 void AppController::refreshAll() {
   if (tokens_->developerToken().isEmpty()) return;
   if (tokens_->isSignedIn()) {
+    libraryLoading_ = true;
+    libraryError_ = false;
+    libraryPending_ = 4;
+    libraryCompleted_.clear();
+    const quint64 loadEpoch = ++libraryLoadEpoch_;
+    emit libraryChanged();
+
+    // The API emits no failure signal for library requests; end the skeleton
+    // instead of leaving it spinning forever on a dead session or rate limit.
+    QTimer::singleShot(12000, this, [this, loadEpoch]() {
+      if (loadEpoch != libraryLoadEpoch_ || !libraryLoading_) return;
+      libraryLoading_ = false;
+      libraryPending_ = 0;
+      libraryCompleted_.clear();
+      libraryError_ = true;
+      emit libraryChanged();
+    });
+
     api_->fetchStorefront();
     api_->fetchLibraryRecentlyAdded();
     api_->fetchLibraryAlbums();
@@ -336,16 +481,58 @@ void AppController::refreshAll() {
 
 void AppController::loadDiscover() {
   if (tokens_->developerToken().isEmpty()) return;
+
+  chartsLoading_ = true;
+  chartsError_ = false;
+  const quint64 loadEpoch = ++chartsLoadEpoch_;
+  emit catalogChanged();
+
+  // Charts has no failure signal either; never leave an endless skeleton.
+  QTimer::singleShot(12000, this, [this, loadEpoch]() {
+    if (loadEpoch != chartsLoadEpoch_ || !chartsLoading_) return;
+    chartsLoading_ = false;
+    chartsError_ = true;
+    emit catalogChanged();
+  });
+
   api_->fetchDiscoverCharts();
 }
 
 void AppController::openCollection(const QString& id, bool isPlaylist, bool isLibrary) {
+  // Drop the previous album immediately; otherwise the detail page keeps
+  // showing the old track list until the new request lands. Retrying after a
+  // failure also resets the error state.
+  const bool sameId = activeCollection_.value(QStringLiteral("id")).toString() == id;
+  if (!sameId || activeCollection_.value(QStringLiteral("error")).toBool()) {
+    activeCollection_ = QVariantMap{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("isPlaylist"), isPlaylist},
+        {QStringLiteral("isLibrary"), isLibrary},
+        {QStringLiteral("loading"), true},
+    };
+    emit activeCollectionChanged();
+  }
+  // Even when the request cannot start (empty developer token) or the API
+  // rejects it silently, the detail page must leave its loading state.
+  const quint64 loadEpoch = ++collectionLoadEpoch_;
+  QTimer::singleShot(12000, this, [this, id, loadEpoch]() {
+    if (loadEpoch != collectionLoadEpoch_) return;
+    if (activeCollection_.value(QStringLiteral("id")).toString() != id) return;
+    if (!activeCollection_.value(QStringLiteral("loading")).toBool()) return;
+    activeCollection_[QStringLiteral("loading")] = false;
+    activeCollection_[QStringLiteral("error")] = true;
+    emit activeCollectionChanged();
+  });
+
   api_->fetchCollectionDetail(id, isPlaylist, isLibrary);
 }
 
 void AppController::search(const QString& query) {
   searchQuery_ = query.trimmed();
+  searchError_ = false;
+  const quint64 loadEpoch = ++searchLoadEpoch_;
   if (searchQuery_.isEmpty()) {
+    searchLoading_ = false;
     searchTracks_.clear();
     searchAlbums_.clear();
     searchPlaylists_.clear();
@@ -364,9 +551,31 @@ void AppController::search(const QString& query) {
       if (localHits.size() >= 10) break;
     }
   }
+
+  // Never leave old albums under a new query while the request is in flight.
   searchTracks_ = localHits;
+  searchAlbums_.clear();
+  searchPlaylists_.clear();
+  searchLoading_ = true;
   emit searchChanged();
+
+  QTimer::singleShot(12000, this, [this, loadEpoch]() {
+    if (loadEpoch != searchLoadEpoch_ || !searchLoading_) return;
+    searchLoading_ = false;
+    searchError_ = true;
+    emit searchChanged();
+  });
+
   api_->searchCatalog(searchQuery_);
+}
+
+void AppController::noteLibraryResponse(const QString& key) {
+  // asyncGet can deliver a cached body and then the network body for the same
+  // endpoint; count each endpoint only once per refresh.
+  if (libraryCompleted_.contains(key)) return;
+  libraryCompleted_.insert(key);
+  if (libraryPending_ > 0) --libraryPending_;
+  if (libraryPending_ == 0) libraryLoading_ = false;
 }
 
 void AppController::playTrackFromList(const QVariantList& tracks, int index) {
@@ -410,6 +619,7 @@ void AppController::removeFromQueue(int index) {
     if (queue_.isEmpty()) {
       queueIndex_ = -1;
       stop();
+      clearPlaybackState();
     } else {
       startQueueIndex(std::min(queueIndex_, static_cast<int>(queue_.size()) - 1));
     }
@@ -421,6 +631,30 @@ void AppController::jumpToQueueIndex(int index) {
   if (index >= 0 && index < queue_.size()) {
     startQueueIndex(index);
   }
+}
+
+void AppController::restartLoadedTrack() {
+  // After the queue ends or a manual stop the track stays loaded, but the
+  // engine is in Stopped and togglePlayPause() cannot leave that state.
+  if (hasActiveTrack() && !queue_.isEmpty()) {
+    startQueueIndex(std::max(0, queueIndex_));
+  }
+}
+
+void AppController::clearPlaybackState() {
+  currentTrack_.clear();
+  positionMs_ = 0;
+  durationMs_ = 0;
+  lyrics_.clear();
+  lyricsSynced_ = false;
+  activeLyricIndex_ = -1;
+  emit currentTrackChanged();
+  emit positionChanged();
+  emit durationChanged();
+  emit lyricsChanged();
+  emit activeLyricIndexChanged();
+  mpris_->notifyTrackChanged();
+  syncDiscord();
 }
 
 void AppController::startQueueIndex(int idx) {
@@ -452,15 +686,26 @@ void AppController::startQueueIndex(int idx) {
 }
 
 void AppController::togglePlayPause() {
-  if (!hasActiveTrack() && !queue_.isEmpty()) {
-    startQueueIndex(0);
+  if (!hasActiveTrack()) {
+    if (!queue_.isEmpty()) startQueueIndex(0);
+    return;
+  }
+  if (player_->state() == AudioPlayer::PlaybackState::Stopped) {
+    restartLoadedTrack();
     return;
   }
   player_->togglePlayPause();
 }
 
 void AppController::pause() { player_->pause(); }
-void AppController::resume() { player_->resume(); }
+
+void AppController::resume() {
+  if (player_->state() == AudioPlayer::PlaybackState::Stopped) {
+    restartLoadedTrack();
+    return;
+  }
+  player_->resume();
+}
 void AppController::stop() { player_->stop(); }
 
 void AppController::nextTrack() {

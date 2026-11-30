@@ -11,7 +11,10 @@
         <file>theme/qmldir</file>
         <file>theme/Theme.qml</file>
         <file>components/AlbumCard.qml</file>
+        <file>components/AppScrollBar.qml</file>
+        <file>components/CollectionShelf.qml</file>
         <file>components/CoverArt.qml</file>
+        <file>components/FocusRing.qml</file>
         <file>components/IconButton.qml</file>
         <file>components/LyricsPanel.qml</file>
         <file>components/MiniPlayerWindow.qml</file>
@@ -19,6 +22,8 @@
         <file>components/QueuePanel.qml</file>
         <file>components/SettingsModal.qml</file>
         <file>components/Sidebar.qml</file>
+        <file>components/SkeletonBlock.qml</file>
+        <file>components/SkeletonTile.qml</file>
         <file>components/SlimSlider.qml</file>
         <file>components/TrackRow.qml</file>
         <file>components/VectorIcon.qml</file>

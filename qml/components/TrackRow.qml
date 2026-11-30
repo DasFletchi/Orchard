@@ -18,13 +18,14 @@ Rectangle {
     height: showCover ? 52 : 44
     radius: Theme.radiusSm
     color: isCurrent ? Theme.surfaceActive : (hover.hovered ? Theme.surfaceHover : "transparent")
+    activeFocusOnTab: true
     Behavior on color { ColorAnimation { duration: 90 } }
 
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: 10
+        anchors.leftMargin: 12
         anchors.rightMargin: 12
-        spacing: 10
+        spacing: 12
 
         // Index or playing indicator
         Item {
@@ -32,21 +33,22 @@ Rectangle {
             Layout.fillHeight: true
             Text {
                 anchors.centerIn: parent
-                visible: !hover.hovered || root.isCurrent
-                text: root.isCurrent ? (root.isPlaying ? "▶" : "❚❚") : String(root.indexNumber)
-                color: root.isCurrent ? Theme.accent : Theme.textDim
-                font.pixelSize: root.isCurrent ? 11 : 12
-                font.weight: root.isCurrent ? Font.DemiBold : Font.Normal
+                visible: !root.isCurrent && !hover.hovered
+                text: String(root.indexNumber)
+                color: Theme.textDim
+                font.pixelSize: 13
                 font.family: Theme.fontSans
             }
             VectorIcon {
                 anchors.centerIn: parent
-                visible: hover.hovered && !root.isCurrent
+                visible: root.isCurrent || hover.hovered
                 width: 13
                 height: 13
                 filled: true
-                iconColor: Theme.text
-                pathData: "M6 4l14 8-14 8z"
+                iconColor: root.isCurrent ? Theme.accent : Theme.text
+                pathData: (root.isCurrent && root.isPlaying)
+                          ? "M6 5h4v14H6z M14 5h4v14h-4z"
+                          : "M6 4l14 8-14 8z"
             }
         }
 
@@ -68,7 +70,7 @@ Rectangle {
             Text {
                 Layout.fillWidth: true
                 text: root.trackData.title || ""
-                color: root.isCurrent ? Theme.accent : Theme.text
+                color: root.isCurrent ? Theme.accentText : Theme.text
                 font.pixelSize: 13
                 font.weight: root.isCurrent ? Font.DemiBold : Font.Medium
                 elide: Text.ElideRight
@@ -77,7 +79,7 @@ Rectangle {
                 Layout.fillWidth: true
                 text: root.trackData.artist || ""
                 color: Theme.textMuted
-                font.pixelSize: 12
+                font.pixelSize: 13
                 elide: Text.ElideRight
             }
         }
@@ -89,13 +91,14 @@ Rectangle {
             Layout.maximumWidth: 220
             text: root.trackData.album || ""
             color: Theme.textMuted
-            font.pixelSize: 12
+            font.pixelSize: 13
             elide: Text.ElideRight
         }
 
-        // Quick +Queue button on hover
+        // Quick +Queue button on hover or keyboard focus
         IconButton {
-            visible: hover.hovered
+            id: queueBtn
+            visible: hover.hovered || root.activeFocus || queueBtn.activeFocus
             implicitWidth: 26
             implicitHeight: 26
             iconSize: 14
@@ -108,8 +111,8 @@ Rectangle {
             Layout.preferredWidth: 42
             horizontalAlignment: Text.AlignRight
             text: app.formatTime(root.trackData.durationMs || 0)
-            color: Theme.textDim
-            font.pixelSize: 12
+            color: Theme.textMuted
+            font.pixelSize: 13
             font.features: ({ "tnum": 1 })
         }
     }
@@ -118,8 +121,17 @@ Rectangle {
 
     MouseArea {
         anchors.fill: parent
-        anchors.rightMargin: hover.hovered ? 74 : 0
+        anchors.rightMargin: hover.hovered || root.activeFocus || queueBtn.activeFocus ? 74 : 0
         cursorShape: Qt.PointingHandCursor
         onClicked: root.playClicked()
     }
+
+    Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+            root.playClicked()
+            event.accepted = true
+        }
+    }
+
+    FocusRing { target: root; targetRadius: root.radius }
 }

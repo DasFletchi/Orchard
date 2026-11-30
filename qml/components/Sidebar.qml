@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import "../theme"
 
@@ -34,12 +35,13 @@ Rectangle {
         height: 32
         radius: Theme.radiusSm
         color: isSelected ? Theme.surfaceActive : (niHover.hovered ? Theme.surfaceHover : "transparent")
+        activeFocusOnTab: true
         Behavior on color { ColorAnimation { duration: 90 } }
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: root.compactRail ? 0 : 10
-            anchors.rightMargin: root.compactRail ? 0 : 10
+            anchors.leftMargin: root.compactRail ? 0 : 12
+            anchors.rightMargin: root.compactRail ? 0 : 12
             spacing: 10
 
             VectorIcon {
@@ -47,7 +49,7 @@ Rectangle {
                 Layout.fillWidth: root.compactRail
                 width: 16
                 height: 16
-                iconColor: ni.isSelected ? Theme.accent : (niHover.hovered ? Theme.text : Theme.textMuted)
+                iconColor: ni.isSelected ? Theme.accent : (niHover.hovered || ni.activeFocus ? Theme.text : Theme.textMuted)
                 pathData: ni.iconPath
             }
 
@@ -55,7 +57,7 @@ Rectangle {
                 visible: !root.compactRail
                 Layout.fillWidth: true
                 text: ni.label
-                color: ni.isSelected ? Theme.text : (niHover.hovered ? Theme.text : Theme.textMuted)
+                color: ni.isSelected ? Theme.text : (niHover.hovered || ni.activeFocus ? Theme.text : Theme.textMuted)
                 font.pixelSize: 13
                 font.weight: ni.isSelected ? Font.DemiBold : Font.Medium
                 elide: Text.ElideRight
@@ -68,12 +70,21 @@ Rectangle {
             cursorShape: Qt.PointingHandCursor
             onClicked: root.navSelected(ni.navId)
         }
+
+        Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                root.navSelected(ni.navId)
+                event.accepted = true
+            }
+        }
+
+        FocusRing { target: ni; targetRadius: ni.radius }
     }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: root.compactRail ? 8 : 10
-        spacing: 14
+        anchors.margins: root.compactRail ? 8 : 12
+        spacing: 16
 
         // Official Apple Music wordmark (or Apple mark on narrow rail)
         Item {
@@ -107,7 +118,7 @@ Rectangle {
         // Core Navigation
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 3
+            spacing: 4
 
             NavItem {
                 navId: "library"
@@ -134,12 +145,11 @@ Rectangle {
             spacing: 4
 
             Text {
-                Layout.leftMargin: 10
-                text: "PLAYLISTS"
-                color: Theme.textDim
-                font.pixelSize: 10
+                Layout.leftMargin: 12
+                text: "Playlists"
+                color: Theme.textMuted
+                font.pixelSize: 13
                 font.weight: Font.DemiBold
-                font.letterSpacing: 0.8
             }
 
             ListView {
@@ -148,20 +158,23 @@ Rectangle {
                 clip: true
                 spacing: 2
                 model: app.libraryPlaylists
+                ScrollBar.vertical: AppScrollBar { orientation: Qt.Vertical }
 
                 delegate: Rectangle {
+                    id: plRow
                     width: ListView.view.width
-                    height: 29
+                    height: 32
                     radius: Theme.radiusSm
                     color: plHover.hovered ? Theme.surfaceHover : "transparent"
+                    activeFocusOnTab: true
 
                     Text {
                         anchors.fill: parent
-                        anchors.leftMargin: 10
+                        anchors.leftMargin: 12
                         anchors.rightMargin: 8
                         verticalAlignment: Text.AlignVCenter
                         text: modelData.title || ""
-                        color: plHover.hovered ? Theme.text : Theme.textMuted
+                        color: plHover.hovered || plRow.activeFocus ? Theme.text : Theme.textMuted
                         font.pixelSize: 13
                         elide: Text.ElideRight
                     }
@@ -171,6 +184,15 @@ Rectangle {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: root.playlistOpened(modelData)
                     }
+
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                            root.playlistOpened(modelData)
+                            event.accepted = true
+                        }
+                    }
+
+                    FocusRing { target: plRow; targetRadius: plRow.radius }
                 }
             }
         }
@@ -180,17 +202,19 @@ Rectangle {
             Layout.fillHeight: true
         }
 
-        // Bottom account & PipeWire status + settings
+        // Bottom account & playback status + settings
         Rectangle {
+            id: accountRow
             Layout.fillWidth: true
-            height: 32
+            height: 34
             radius: Theme.radiusSm
             color: accHover.hovered ? Theme.surfaceHover : "transparent"
+            activeFocusOnTab: true
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: root.compactRail ? 0 : 8
-                anchors.rightMargin: root.compactRail ? 0 : 8
+                anchors.leftMargin: root.compactRail ? 0 : 10
+                anchors.rightMargin: root.compactRail ? 0 : 10
                 spacing: 8
 
                 Rectangle {
@@ -198,15 +222,15 @@ Rectangle {
                     width: 8
                     height: 8
                     radius: 4
-                    color: app.signedIn ? Theme.success : Theme.accent
+                    color: app.signedIn ? Theme.success : Theme.warning
                 }
 
                 Text {
                     visible: !root.compactRail
                     Layout.fillWidth: true
-                    text: app.signedIn ? ("Konto · " + app.storefront.toUpperCase()) : "Anmelden…"
+                    text: app.signedIn ? "Angemeldet" : "Anmelden…"
                     color: Theme.textMuted
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                     elide: Text.ElideRight
                 }
 
@@ -224,6 +248,15 @@ Rectangle {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: root.settingsClicked()
             }
+
+            Keys.onPressed: (event) => {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                    root.settingsClicked()
+                    event.accepted = true
+                }
+            }
+
+            FocusRing { target: accountRow; targetRadius: accountRow.radius }
         }
     }
 }
