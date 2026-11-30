@@ -1,0 +1,8 @@
+<RCC>
+    <qresource prefix="/icons">
+        <file alias="apple-music-icon-32.png">../qml/assets/apple-music-icon-32.png</file>
+        <file alias="apple-music-icon-64.png">../qml/assets/apple-music-icon-64.png</file>
+        <file alias="apple-music-icon-256.png">../qml/assets/apple-music-icon-256.png</file>
+        <file alias="apple-music-icon.svg">../qml/assets/apple-music-icon.svg</file>
+    </qresource>
+</RCC>

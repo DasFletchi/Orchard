@@ -179,9 +179,8 @@ Rectangle {
                         iconPath: "M6 5h2v14H6z M9.5 12L20 19V5z"
                         onClicked: app.previousTrack()
                     }
-                    VinylPlayButton {
+                    PlayCircleButton {
                         buttonSize: 40
-                        vinylSize: Math.max(64, app.vinylSize + 12)
                         onClicked: app.togglePlayPause()
                     }
                     IconButton {

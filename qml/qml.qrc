@@ -2,8 +2,12 @@
     <qresource prefix="/qml">
         <file>Main.qml</file>
         <file>assets/apple-music-icon.svg</file>
+        <file>assets/apple-music-icon-32.png</file>
+        <file>assets/apple-music-icon-64.png</file>
+        <file>assets/apple-music-icon-256.png</file>
         <file>assets/apple-music-logo.svg</file>
         <file>assets/apple-mark.svg</file>
+        <file>assets/vinyl-record.png</file>
         <file>theme/qmldir</file>
         <file>theme/Theme.qml</file>
         <file>components/AlbumCard.qml</file>
@@ -18,7 +22,7 @@
         <file>components/SlimSlider.qml</file>
         <file>components/TrackRow.qml</file>
         <file>components/VectorIcon.qml</file>
-        <file>components/VinylPlayButton.qml</file>
+        <file>components/PlayCircleButton.qml</file>
         <file>views/AlbumDetailView.qml</file>
         <file>views/CollectionGridView.qml</file>
         <file>views/EnjoyModeView.qml</file>

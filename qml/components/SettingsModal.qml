@@ -210,7 +210,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Text {
                         Layout.fillWidth: true
-                        text: "Schallplatten-Ring am Play-Button"
+                        text: "Schallplatte hinter Player-Leiste"
                         color: Theme.text
                         font.pixelSize: 13
                         font.weight: Font.Medium
@@ -254,8 +254,8 @@ Rectangle {
                     SlimSlider {
                         Layout.fillWidth: true
                         fillColor: Theme.accent
-                        value: (app.vinylSize - 40) / 30.0
-                        onMoved: (v) => app.vinylSize = Math.round(40 + v * 30)
+                        value: (app.vinylSize - 64) / 76.0
+                        onMoved: (v) => app.vinylSize = Math.round(64 + v * 76)
                     }
                 }
             }

@@ -13,7 +13,12 @@ int main(int argc, char* argv[]) {
   app.setApplicationName(QStringLiteral("orchard"));
   app.setApplicationDisplayName(QStringLiteral("Orchard"));
   app.setDesktopFileName(QStringLiteral("orchard"));
-  app.setWindowIcon(QIcon(QStringLiteral(":/qml/assets/apple-music-icon.svg")));
+  QIcon appIcon;
+  appIcon.addFile(QStringLiteral(":/qml/assets/apple-music-icon-32.png"), QSize(32, 32));
+  appIcon.addFile(QStringLiteral(":/qml/assets/apple-music-icon-64.png"), QSize(64, 64));
+  appIcon.addFile(QStringLiteral(":/qml/assets/apple-music-icon-256.png"), QSize(256, 256));
+  appIcon.addFile(QStringLiteral(":/qml/assets/apple-music-icon.svg"));
+  app.setWindowIcon(appIcon);
 
   // Prevent Qt from injecting default Breeze/Fusion widget styling onto custom QML primitives.
   QQuickStyle::setStyle(QStringLiteral("Basic"));

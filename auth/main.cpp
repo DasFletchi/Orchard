@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QIcon>
 #include <QMainWindow>
 #include <QNetworkCookie>
 #include <QPushButton>
@@ -165,6 +166,13 @@ QString buildMinimalAuthHtml(const QString& developerToken) {
 int main(int argc, char* argv[]) {
   QApplication app(argc, argv);
   app.setApplicationName(QStringLiteral("orchard-auth"));
+  app.setDesktopFileName(QStringLiteral("orchard"));
+  QIcon appIcon;
+  appIcon.addFile(QStringLiteral(":/icons/apple-music-icon-32.png"), QSize(32, 32));
+  appIcon.addFile(QStringLiteral(":/icons/apple-music-icon-64.png"), QSize(64, 64));
+  appIcon.addFile(QStringLiteral(":/icons/apple-music-icon-256.png"), QSize(256, 256));
+  appIcon.addFile(QStringLiteral(":/icons/apple-music-icon.svg"));
+  app.setWindowIcon(appIcon);
 
   const QString devToken = argc > 1 ? QString::fromUtf8(argv[1]).trimmed() : QString();
 

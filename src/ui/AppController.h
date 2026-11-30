@@ -211,7 +211,7 @@ class AppController final : public QObject {
   int activeLyricIndex_ = -1;
   QString statusMessage_;
   bool vinylEnabled_ = true;
-  int vinylSize_ = 54;
+  int vinylSize_ = 104;
 };
 
 }  // namespace orchard

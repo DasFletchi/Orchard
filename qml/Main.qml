@@ -144,8 +144,11 @@ Window {
 
         // Top Content Area (hidden when Enjoy Mode takes full stage)
         Item {
+            id: stageArea
             Layout.fillWidth: true
             Layout.fillHeight: true
+            clip: true
+            z: 1
 
             RowLayout {
                 anchors.fill: parent
@@ -550,6 +553,38 @@ Window {
                 }
             }
 
+            // Spinning real vinyl disc peeking cleanly behind PlayerBar's top hairline
+            Item {
+                id: peekingVinyl
+                visible: app.vinylEnabled && !win.enjoyMode && playerBar.visible
+                readonly property int discSize: win.width < 680 ? Math.min(88, app.vinylSize) : app.vinylSize
+                readonly property int peekPx: Math.round(discSize * 0.25)
+                width: discSize
+                height: discSize
+                x: Math.round(playerBar.playButtonCenterX - width / 2)
+                y: stageArea.height - peekPx
+                z: 15
+
+                Image {
+                    anchors.fill: parent
+                    source: "qrc:/qml/assets/vinyl-record.png"
+                    sourceSize: Qt.size(256, 256)
+                    smooth: true
+                    mipmap: true
+                    antialiasing: true
+                    fillMode: Image.PreserveAspectFit
+
+                    NumberAnimation on rotation {
+                        from: 0
+                        to: 360
+                        duration: 4200
+                        loops: Animation.Infinite
+                        running: peekingVinyl.visible
+                        paused: !app.isPlaying
+                    }
+                }
+            }
+
             // Dedicated Fullscreen / Enjoy Listening Stage
             EnjoyModeView {
                 anchors.fill: parent
@@ -587,6 +622,8 @@ Window {
 
         // Persistent Bottom Player Bar (hidden inside Enjoy Mode since Enjoy Mode has its own hero controls)
         PlayerBar {
+            id: playerBar
+            z: 10
             visible: !win.enjoyMode
             Layout.fillWidth: true
             compactMode: win.width < 680

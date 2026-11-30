@@ -98,8 +98,8 @@ AppController::AppController(QObject* parent)
     if (cfg.contains(QStringLiteral("vinylEnabled"))) {
       vinylEnabled_ = cfg.value(QStringLiteral("vinylEnabled")).toBool(true);
     }
-    if (cfg.contains(QStringLiteral("vinylSize"))) {
-      vinylSize_ = std::clamp(cfg.value(QStringLiteral("vinylSize")).toInt(54), 40, 70);
+    if (cfg.contains(QStringLiteral("vinylDiscSize"))) {
+      vinylSize_ = std::clamp(cfg.value(QStringLiteral("vinylDiscSize")).toInt(104), 64, 140);
     }
   }
 
@@ -228,7 +228,7 @@ AppController::~AppController() {
   cfg[QStringLiteral("discordEnabled")] = discord_->isEnabled();
   cfg[QStringLiteral("discordClientId")] = discord_->clientId();
   cfg[QStringLiteral("vinylEnabled")] = vinylEnabled_;
-  cfg[QStringLiteral("vinylSize")] = vinylSize_;
+  cfg[QStringLiteral("vinylDiscSize")] = vinylSize_;
   cache_->put(QStringLiteral("settings:app"),
               QString::fromUtf8(QJsonDocument(cfg).toJson(QJsonDocument::Compact)));
   delete cache_;
@@ -288,7 +288,7 @@ void AppController::setVinylEnabled(bool enabled) {
 }
 
 void AppController::setVinylSize(int px) {
-  const int clamped = std::clamp(px, 40, 70);
+  const int clamped = std::clamp(px, 64, 140);
   if (vinylSize_ == clamped) return;
   vinylSize_ = clamped;
   emit vinylConfigChanged();

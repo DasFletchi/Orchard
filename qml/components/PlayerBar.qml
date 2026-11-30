@@ -7,6 +7,7 @@ Rectangle {
     property bool compactMode: false   // true on <= 680px (1/8 - 1/4 width)
     property string drawerTab: ""
     property bool enjoyMode: false
+    property real playButtonCenterX: width / 2
 
     signal toggleLyrics()
     signal toggleQueue()
@@ -14,7 +15,18 @@ Rectangle {
     signal toggleMiniPlayer()
     signal coverClicked()
 
-    height: compactMode ? 66 : (app.vinylEnabled ? Math.max(82, app.vinylSize + 28) : 74)
+    function updatePlayCenterX() {
+        const btn = compactMode ? compactPlayBtn : widePlayBtn
+        if (btn && width > 0) {
+            playButtonCenterX = btn.mapToItem(root, btn.width / 2, 0).x
+        }
+    }
+
+    onWidthChanged: Qt.callLater(updatePlayCenterX)
+    onCompactModeChanged: Qt.callLater(updatePlayCenterX)
+    Component.onCompleted: Qt.callLater(updatePlayCenterX)
+
+    height: compactMode ? 66 : 74
     color: Theme.sidebar
 
     // Top hairline divider (plus slim seek progress on compact 1/8-screen mode)
@@ -96,12 +108,17 @@ Rectangle {
 
         // Center: Transport + Scrubber
         ColumnLayout {
+            id: wideCenterCol
             Layout.fillWidth: true
             spacing: 3
+            onXChanged: Qt.callLater(root.updatePlayCenterX)
+            onWidthChanged: Qt.callLater(root.updatePlayCenterX)
 
             RowLayout {
                 Layout.alignment: Qt.AlignHCenter
                 spacing: 12
+                onXChanged: Qt.callLater(root.updatePlayCenterX)
+                onWidthChanged: Qt.callLater(root.updatePlayCenterX)
 
                 IconButton {
                     active: app.shuffleMode
@@ -118,9 +135,10 @@ Rectangle {
                     onClicked: app.previousTrack()
                 }
 
-                VinylPlayButton {
+                PlayCircleButton {
+                    id: widePlayBtn
                     buttonSize: 32
-                    vinylSize: app.vinylSize
+                    onXChanged: Qt.callLater(root.updatePlayCenterX)
                     onClicked: app.togglePlayPause()
                 }
 
@@ -300,9 +318,10 @@ Rectangle {
             onClicked: root.toggleEnjoyMode()
         }
 
-        VinylPlayButton {
+        PlayCircleButton {
+            id: compactPlayBtn
             buttonSize: 30
-            vinylSize: Math.min(48, app.vinylSize)
+            onXChanged: Qt.callLater(root.updatePlayCenterX)
             onClicked: app.togglePlayPause()
         }
 
