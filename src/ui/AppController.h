@@ -23,6 +23,8 @@ class TokenStore;
 class AppController final : public QObject {
   Q_OBJECT
   Q_PROPERTY(bool signedIn READ signedIn NOTIFY authChanged)
+  // False in a slim AppImage: its qrc has no helper, so "Anmelden" cannot work.
+  Q_PROPERTY(bool authHelperAvailable READ authHelperAvailable CONSTANT)
   Q_PROPERTY(bool hasWidevine READ hasWidevine CONSTANT)
   Q_PROPERTY(QString storefront READ storefront NOTIFY authChanged)
 
@@ -80,6 +82,7 @@ class AppController final : public QObject {
   ~AppController() override;
 
   bool signedIn() const;
+  bool authHelperAvailable() const;
   bool hasWidevine() const;
   QString storefront() const;
 

@@ -422,6 +422,7 @@ AppController::~AppController() {
 }
 
 bool AppController::signedIn() const { return tokens_->isSignedIn(); }
+bool AppController::authHelperAvailable() const { return tokens_->authHelperAvailable(); }
 bool AppController::hasWidevine() const { return player_->hasWidevineCdm(); }
 QString AppController::storefront() const { return tokens_->storefront(); }
 bool AppController::isPlaying() const {

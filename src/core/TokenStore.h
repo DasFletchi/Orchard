@@ -24,6 +24,9 @@ class TokenStore final : public QObject {
   QString storefront() const { return storefront_; }
   bool isSignedIn() const { return !musicUserToken_.isEmpty() && !developerToken_.isEmpty(); }
 
+  /// Whether the standalone login helper exists in this installation.
+  bool authHelperAvailable() const;
+
   void setMusicUserToken(const QString& token);
   void setStorefront(const QString& sf);
 

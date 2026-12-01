@@ -161,6 +161,10 @@ void TokenStore::refreshDeveloperTokenAsync(bool force) {
   }).detach();
 }
 
+bool TokenStore::authHelperAvailable() const {
+  return !findAuthHelperBinary().isEmpty();
+}
+
 QString TokenStore::findAuthHelperBinary() {
   const QString appDir = QCoreApplication::applicationDirPath();
   const QStringList candidates = {
@@ -180,7 +184,8 @@ QString TokenStore::findAuthHelperBinary() {
 void TokenStore::launchInteractiveLogin() {
   const QString bin = findAuthHelperBinary();
   if (bin.isEmpty()) {
-    emit loginFailed(QStringLiteral("orchard-auth Helper wurde nicht gefunden."));
+    emit loginFailed(QStringLiteral("Anmeldehelfer nicht gefunden. Den Music-Token kannst du "
+                                   "in den Einstellungen unter „Erweitert“ einfügen."));
     return;
   }
 
