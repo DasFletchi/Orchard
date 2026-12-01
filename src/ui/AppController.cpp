@@ -171,6 +171,13 @@ AppController::AppController(QObject* parent)
 
   connect(api_, &AppleMusicClient::stationsLoaded, this,
           [this](const QVector<StationItem>& stations) {
+            personalStationId_.clear();
+            for (const auto& s : stations) {
+              if (s.isPersonal) {
+                personalStationId_ = s.id;
+                break;
+              }
+            }
             stations_ = toVariantList(stations, [](const auto& s) { return stationToMap(s); });
             emit stationsChanged();
           });
@@ -277,7 +284,14 @@ AppController::AppController(QObject* parent)
             // arrives instead of making the user press play again.
             if (!pendingPlayCollectionId_.isEmpty() && col.id == pendingPlayCollectionId_) {
               pendingPlayCollectionId_.clear();
+              // A mix that is over is not the end: the personal station feed
+              // keeps the music going (Apple's autoplay behaves the same way).
+              // Set after playCollection: playing a list ends any station.
+              const bool hasTracks =
+                  !activeCollection_.value(QStringLiteral("tracks")).toList().isEmpty();
               playCollection(activeCollection_, false);
+              mixQueue_ = hasTracks;
+              if (!hasTracks) showStatus(QStringLiteral("Dieser Mix enthält gerade keine Titel."));
             }
           });
 
@@ -607,6 +621,9 @@ void AppController::loadStations() {
 void AppController::playStation(const QVariantMap& station) {
   const QString id = station.value(QStringLiteral("id")).toString();
   if (id.isEmpty()) return;
+  // A pending mix must not start over the station the user just picked.
+  pendingPlayCollectionId_.clear();
+  mixQueue_ = false;
 
   player_->stop();
   clearPlaybackState();
@@ -635,7 +652,23 @@ void AppController::endStation() {
   stationWaitForTracks_ = false;
   activeStationId_.clear();
   pendingPlayCollectionId_.clear();
+  mixQueue_ = false;
   emit stationChanged();
+}
+
+void AppController::continueWithStation() {
+  if (personalStationId_.isEmpty()) return;
+  mixQueue_ = false;
+  stationMode_ = true;
+  activeStationId_ = personalStationId_;
+  stationFetching_ = false;
+  stationWaitForTracks_ = true;
+  queue_.clear();
+  queueIndex_ = -1;
+  emit queueChanged();
+  emit stationChanged();
+  showStatus(QStringLiteral("Mix zu Ende – dein Sender läuft weiter."));
+  requestStationTracks();
 }
 
 void AppController::playRecommendation(const QVariantMap& item) {
@@ -650,6 +683,9 @@ void AppController::playRecommendation(const QVariantMap& item) {
 }
 
 void AppController::openCollection(const QString& id, bool isPlaylist, bool isLibrary) {
+  if (!pendingPlayCollectionId_.isEmpty() && pendingPlayCollectionId_ != id) {
+    pendingPlayCollectionId_.clear();
+  }
   // Drop the previous album immediately; otherwise the detail page keeps
   // showing the old track list until the new request lands. Retrying after a
   // failure also resets the error state.
@@ -900,6 +936,8 @@ void AppController::nextTrack() {
     startQueueIndex(queueIndex_ + 1);
   } else if (repeatMode_) {
     startQueueIndex(0);
+  } else if (mixQueue_ && !personalStationId_.isEmpty()) {
+    continueWithStation();
   } else {
     player_->stop();
   }

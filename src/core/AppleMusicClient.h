@@ -54,6 +54,7 @@ struct StationItem {
   QString bgColorHex;
   bool isLive = false;
   bool isPlaylist = false;
+  bool isPersonal = false;
 };
 
 struct SearchResults {

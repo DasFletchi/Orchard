@@ -206,6 +206,7 @@ class AppController final : public QObject {
   void startQueueIndex(int idx);
   void requestStationTracks();
   void endStation();
+  void continueWithStation();
   void noteLibraryResponse(const QString& key);
   void clearAccountState();
   void restartLoadedTrack();
@@ -232,7 +233,9 @@ class AppController final : public QObject {
   bool stationFetching_ = false;
   bool stationWaitForTracks_ = false;
   QString activeStationId_;
+  QString personalStationId_;
   QString pendingPlayCollectionId_;
+  bool mixQueue_ = false;
   bool songsLoaded_ = false;
   bool libraryLoading_ = false;
   bool libraryError_ = false;

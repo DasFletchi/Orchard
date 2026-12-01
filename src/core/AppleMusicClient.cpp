@@ -438,8 +438,12 @@ void AppleMusicClient::fetchStations() {
   // own station. Emit once, after both answered, so the shelf never flickers.
   auto merged = std::make_shared<QVector<StationItem>>();
   auto pending = std::make_shared<int>(2);
-  auto merge = [this, merged, pending](const QVector<StationItem>& list) {
-    for (const auto& s : list) {
+  auto merge = [this, merged, pending](QVector<StationItem> list, bool personal) {
+    for (auto& s : list) {
+      // The personal call returns exactly the user's own endless station; the
+      // shelf needs to know which tile it is so a finished mix can continue
+      // into that feed.
+      if (personal) s.isPersonal = true;
       bool duplicate = false;
       for (const auto& existing : *merged) {
         if (existing.id == s.id) {
@@ -459,13 +463,15 @@ void AppleMusicClient::fetchStations() {
   asyncGet(QStringLiteral("/v1/me/recommendations?include[personal-recommendation]=contents"), {},
            [merge](const QByteArray& body, long status) {
              merge(status >= 200 && status < 300 ? AppleMusicClient::parseStations(body)
-                                                 : QVector<StationItem>{});
+                                                 : QVector<StationItem>{},
+                   false);
            });
 
   asyncGet(QStringLiteral("/v1/catalog/%1/stations?filter[identity]=personal").arg(sf), {},
            [merge](const QByteArray& body, long status) {
              merge(status >= 200 && status < 300 ? AppleMusicClient::parseStations(body)
-                                                 : QVector<StationItem>{});
+                                                 : QVector<StationItem>{},
+                   true);
            });
 }
 
