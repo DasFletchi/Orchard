@@ -100,8 +100,13 @@ class AudioPlayer final : public QObject {
 
   std::atomic<uint64_t> generation_{0};
   std::atomic<bool> cancelFlag_{false};
-  /// License-request variant that worked last (-1: still the web player's one).
+  /// License-request variant kind that worked last (-1: still the web player's one).
   std::atomic<int> licenseVariantHint_{-1};
+  /// Remaining extra license requests this session. Every refused variant costs
+  /// one; at zero only the primary request is attempted per track, so a
+  /// systematic refusal cannot retry every track against Apple's rate-limited
+  /// endpoint. The first attempt of a track is never skipped.
+  std::atomic<int> licenseRetryBudget_{12};
   std::thread worker_;
   QTimer* pollTimer_ = nullptr;
 };

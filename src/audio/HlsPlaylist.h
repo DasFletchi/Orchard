@@ -18,10 +18,6 @@ struct HlsKeyInfo {
   std::string keyFormat;
   std::string uri;
   std::vector<uint8_t> psshBox;
-  /// True for a CENC key that names no key system (`METHOD=ISO-23001-7` or
-  /// `SAMPLE-AES-CTR` without KEYFORMAT). Web playback often signals its
-  /// Widevine asset that way; FairPlay always names its KEYFORMAT.
-  bool untyped = false;
 };
 
 struct HlsMediaPlaylist {

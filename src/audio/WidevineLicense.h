@@ -55,10 +55,12 @@ struct LicenseAttempt {
 /// Ordered, de-duplicated attempts. `playbackWasLibrary` is true when the
 /// stream came from a `universalLibraryId` webPlayback request: Apple licenses
 /// a purchase under the id webPlayback echoed back, but with isLibrary=false,
-/// while a saved catalog row is licensed under its catalog id.
+/// while a saved catalog row is licensed under its catalog id. `inputIsLibrary`
+/// describes the row the user pressed play on, so its id is never sent as a
+/// catalog id when it is a `library-songs` id.
 std::vector<LicenseAttempt> widevineLicenseAttempts(
     const std::string& keyUri, const std::vector<uint8_t>& pssh,
     const std::string& playbackAdamId, const std::string& inputSongId,
-    const std::string& catalogId, bool playbackWasLibrary);
+    const std::string& catalogId, bool playbackWasLibrary, bool inputIsLibrary);
 
 }  // namespace orchard

@@ -64,7 +64,7 @@ seg0.m4s
       untyped, "https://example.com/music/prog.m3u8");
   assert(untypedPlaylist.widevineKeys.empty());
   assert(untypedPlaylist.untypedKeys.size() == 1);
-  assert(untypedPlaylist.untypedKeys[0].untyped);
+  assert(untypedPlaylist.untypedKeys[0].keyFormat.empty());
   assert(untypedPlaylist.untypedKeys[0].psshBox.size() == 52);
   assert(untypedPlaylist.untypedKeys[0].uri.rfind("data:text/plain", 0) == 0);
   // A FairPlay key names its KEYFORMAT and must stay out of the untyped bucket.

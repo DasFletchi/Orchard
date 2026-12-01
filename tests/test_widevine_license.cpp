@@ -67,39 +67,55 @@ int main(int argc, char* argv[]) {
   // then the id the row was opened under.
   const std::string keyUri = "data:text/plain;base64,AAECAw==";
   const auto matrix = orchard::widevineLicenseAttempts(
-      keyUri, pssh, "111", "222", "333", /*playbackWasLibrary=*/true);
+      keyUri, pssh, "111", "222", "333", /*playbackWasLibrary=*/true,
+      /*inputIsLibrary=*/true);
   assert(matrix.size() == 5);
-  assert(matrix[0].kind == orchard::LicenseAttempt::Kind::NormalizedUri);
+  // The echoed library id is a purchase adam id: catalog first, library flag after.
+  assert(matrix[0].kind == orchard::LicenseAttempt::Kind::LibraryIdFalse);
   assert(matrix[0].uri == "data:;base64,AAECAw==");
   assert(matrix[0].adamId == "111");
-  assert(matrix[0].isLibrary);
-  assert(matrix[1].kind == orchard::LicenseAttempt::Kind::VerbatimUri);
-  assert(matrix[1].uri == "data:text/plain;base64,AAECAw==");
+  assert(!matrix[0].isLibrary);
+  assert(matrix[1].kind == orchard::LicenseAttempt::Kind::NormalizedUri);
+  assert(matrix[1].adamId == "111");
   assert(matrix[1].isLibrary);
-  assert(matrix[2].kind == orchard::LicenseAttempt::Kind::LibraryIdFalse);
-  assert(matrix[2].adamId == "111");
-  assert(!matrix[2].isLibrary);
+  assert(matrix[2].kind == orchard::LicenseAttempt::Kind::VerbatimUri);
+  assert(matrix[2].uri == "data:text/plain;base64,AAECAw==");
+  assert(matrix[2].isLibrary);
   assert(matrix[3].kind == orchard::LicenseAttempt::Kind::CatalogId);
   assert(matrix[3].adamId == "333");
   assert(!matrix[3].isLibrary);
   assert(matrix[4].kind == orchard::LicenseAttempt::Kind::InputId);
   assert(matrix[4].adamId == "222");
-  assert(!matrix[4].isLibrary);
+  // A `library-songs` id keeps isLibrary=true; as a catalog id Apple only
+  // answers -1003.
+  assert(matrix[4].isLibrary);
+
+  // A library row streamed through its catalog id: the row's own library id is
+  // still a library id, never a catalog one.
+  const auto catalogRow = orchard::widevineLicenseAttempts(
+      keyUri, pssh, "333", "i.ABC", "333", /*playbackWasLibrary=*/false,
+      /*inputIsLibrary=*/true);
+  assert(catalogRow.size() == 3);
+  assert(catalogRow[2].kind == orchard::LicenseAttempt::Kind::InputId);
+  assert(catalogRow[2].adamId == "i.ABC");
+  assert(catalogRow[2].isLibrary);
 
   // A catalog row is licensed under the id Apple echoed, without a library
   // variant; equal ids collapse, and without a key URI the PSSH is named.
-  const auto catalog = orchard::widevineLicenseAttempts(keyUri, pssh, "111", "111", "", false);
+  const auto catalog =
+      orchard::widevineLicenseAttempts(keyUri, pssh, "111", "111", "", false, false);
   assert(catalog.size() == 2);
   assert(catalog[0].kind == orchard::LicenseAttempt::Kind::NormalizedUri);
   assert(!catalog[0].isLibrary);
   assert(catalog[1].kind == orchard::LicenseAttempt::Kind::VerbatimUri);
 
-  const auto noKey = orchard::widevineLicenseAttempts("", pssh, "111", "111", "", false);
+  const auto noKey =
+      orchard::widevineLicenseAttempts("", pssh, "111", "111", "", false, false);
   assert(noKey.size() == 1);
   assert(noKey[0].kind == orchard::LicenseAttempt::Kind::PsshUri);
   assert(noKey[0].uri == "data:;base64," + base64(pssh));
 
-  assert(orchard::widevineLicenseAttempts(keyUri, pssh, "", "", "", false).empty());
+  assert(orchard::widevineLicenseAttempts(keyUri, pssh, "", "", "", false, false).empty());
 
   std::printf("widevine license request ok\n");
   return 0;

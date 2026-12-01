@@ -36,7 +36,7 @@ std::string widevineLicenseUriVerbatim(const std::string& keyUri) {
 std::vector<LicenseAttempt> widevineLicenseAttempts(
     const std::string& keyUri, const std::vector<uint8_t>& pssh,
     const std::string& playbackAdamId, const std::string& inputSongId,
-    const std::string& catalogId, bool playbackWasLibrary) {
+    const std::string& catalogId, bool playbackWasLibrary, bool inputIsLibrary) {
   const std::string normalized = widevineLicenseUri(keyUri, pssh);
   const std::string verbatim = widevineLicenseUriVerbatim(keyUri);
   const bool hasKeyUri = !HlsPlaylist::keyUriPayload(keyUri).empty();
@@ -63,16 +63,17 @@ std::vector<LicenseAttempt> widevineLicenseAttempts(
   // next-best name.
   const std::string baseId = playbackAdamId.empty() ? inputSongId : playbackAdamId;
 
+  // A library stream that is really a purchase: the echoed id is the purchase
+  // adam id, and Apple licenses it as a catalog asset. The library flag only
+  // earns the documented -1003 refusal, so it is tried after this one.
+  if (playbackWasLibrary) {
+    add(LicenseAttempt::Kind::LibraryIdFalse, webPlayerUri, baseId, false);
+  }
   // What the web player sends: `data:;base64,<payload>` and the echoed id.
   add(webPlayerKind, webPlayerUri, baseId, playbackWasLibrary);
   // What the direct download clients send: Apple's own key URI, untouched.
   if (!verbatim.empty() && verbatim != normalized) {
     add(LicenseAttempt::Kind::VerbatimUri, verbatim, baseId, playbackWasLibrary);
-  }
-  // A library stream that is really a purchase: the echoed id is the purchase
-  // adam id, and Apple licenses it as a catalog asset.
-  if (playbackWasLibrary) {
-    add(LicenseAttempt::Kind::LibraryIdFalse, webPlayerUri, baseId, false);
   }
   // A library row also knows its catalog id; that is the id a working client
   // licenses a saved catalog song under.
@@ -80,8 +81,10 @@ std::vector<LicenseAttempt> widevineLicenseAttempts(
     add(LicenseAttempt::Kind::CatalogId, webPlayerUri, catalogId, false);
   }
   // The id the user pressed play on, when webPlayback returned a different one.
+  // A `library-songs` id keeps isLibrary=true; sending it as a catalog id only
+  // earns the documented -1003 refusal.
   if (!inputSongId.empty() && inputSongId != baseId && inputSongId != catalogId) {
-    add(LicenseAttempt::Kind::InputId, webPlayerUri, inputSongId, false);
+    add(LicenseAttempt::Kind::InputId, webPlayerUri, inputSongId, inputIsLibrary);
   }
   return out;
 }

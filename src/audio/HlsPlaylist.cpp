@@ -78,10 +78,8 @@ void appendUntypedKey(const std::string& line, std::vector<HlsKeyInfo>* out) {
   const std::string uri = extractAttr(line, "URI");
   if (uri.empty()) return;
   HlsKeyInfo k;
-  k.keyFormat = "untyped";
   k.uri = uri;
   k.psshBox = decodeWidevineKeyUri(uri);
-  k.untyped = true;
   if (!k.psshBox.empty()) out->push_back(std::move(k));
 }
 

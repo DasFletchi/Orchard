@@ -351,20 +351,41 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     // A personal upload has no HLS manifest: Apple answers with one direct
     // file, which is not DRM protected and must never cost a license request.
     QString directUrl;
+    QString directExtension;
+    int assetCount = 0;
     const QJsonArray assets = songObj.value(QStringLiteral("assets")).toArray();
     for (const auto& a : assets) {
       const QJsonObject ao = a.toObject();
       const QString u = ao.value(QStringLiteral("URL")).toString();
       if (u.isEmpty()) continue;
+      ++assetCount;
       if (u.contains(QStringLiteral(".m3u8"))) {
         if (playlistUrl.isEmpty()) playlistUrl = u;
         continue;
       }
-      if (directUrl.isEmpty()) directUrl = u;
+      if (directUrl.isEmpty()) {
+        directUrl = u;
+        directExtension = ao.value(QStringLiteral("metadata"))
+                              .toObject()
+                              .value(QStringLiteral("fileExtension"))
+                              .toString()
+                              .toLower();
+      }
     }
 
-    if (playlistUrl.isEmpty() && !directUrl.isEmpty()) {
-      traceStream(QStringLiteral("direct asset without manifest: %1").arg(directUrl));
+    // Apple returns an unmatched personal upload as exactly one direct file
+    // (mp3/m4a/mp4/aac), which carries no DRM. Anything else — a preview, an
+    // asset of a catalog row, an unknown extension — keeps the HLS path, so a
+    // strange response can never be played as a raw stream by accident.
+    const bool uploadAsset =
+        requestWasLibrary && assetCount == 1 && !directUrl.isEmpty() &&
+        directUrl.startsWith(QStringLiteral("https://")) &&
+        (directExtension == QStringLiteral("mp3") ||
+         directExtension == QStringLiteral("m4a") ||
+         directExtension == QStringLiteral("mp4") ||
+         directExtension == QStringLiteral("aac"));
+    if (playlistUrl.isEmpty() && uploadAsset) {
+      traceStream(QStringLiteral("direct upload asset: %1").arg(directUrl));
       QMetaObject::invokeMethod(this, [this, directUrl] {
         qualityLabel_ = QStringLiteral("Upload");
         emit qualityChanged(qualityLabel_);
@@ -443,7 +464,8 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     // still carries a DRM key tag is treated as encrypted even if `tenc` was
     // missing, so a parse gap cannot silently feed ciphertext to the decoder.
     const bool clearStream = session->initInfo.scheme == WidevineCdmHost::Scheme::Unencrypted &&
-                             session->playlist.widevineKeys.empty();
+                             session->playlist.widevineKeys.empty() &&
+                             session->playlist.untypedKeys.empty();
     const bool needsLicense = !clearStream;
     traceStream(QStringLiteral("scheme=%1 clear=%2 needsLicense=%3")
                     .arg(static_cast<int>(session->initInfo.scheme))
@@ -507,7 +529,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       // the same CDM challenge is reused. See WidevineLicense.h.
       const auto attempts = widevineLicenseAttempts(
           keyUri, pssh, resolvedSongId.toStdString(), songId.toStdString(),
-          catalogId.toStdString(), requestWasLibrary);
+          catalogId.toStdString(), requestWasLibrary, isLibraryItem);
       if (attempts.empty()) {
         cdm_->closeSession(session->cdmSessionId);
         const QString reason = QStringLiteral("Für diesen Titel fehlt eine Lizenz-ID – Vorschau läuft.");
@@ -518,7 +540,11 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         }, Qt::QueuedConnection);
         return;
       }
-      const int attemptCount = static_cast<int>(attempts.size());
+      // Extra variants are a bounded resource: once the session used them up,
+      // each track still gets its primary request, never a retry storm.
+      const bool allowRetries = licenseRetryBudget_.load(std::memory_order_relaxed) > 0;
+      const int attemptCount =
+          allowRetries ? static_cast<int>(attempts.size()) : std::min(1, static_cast<int>(attempts.size()));
       // The hint names the variant kind that worked last, not an index: the
       // attempt list differs per track, so an index would point at another
       // combination on the next title.
@@ -540,6 +566,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       bool licensed = false;
       int winningIndex = -1;
       int attemptsMade = 0;
+      QString lastAdamId;
       for (int n = 0; n < attemptCount && !licensed; ++n) {
         const int index = (startIndex + n) % attemptCount;
         const LicenseAttempt& attempt = attempts[static_cast<size_t>(index)];
@@ -548,6 +575,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
             widevineLicenseBody(challenge, attempt.uri, attempt.adamId, attempt.isLibrary),
             headers, &cancel);
         ++attemptsMade;
+        lastAdamId = QString::fromStdString(attempt.adamId);
         if (aborted()) {
           cdm_->closeSession(session->cdmSessionId);
           return;
@@ -576,6 +604,9 @@ void AudioPlayer::playAppleTrack(const QString& songId,
           winningIndex = index;
           break;
         }
+        if (attemptsMade > 1) {
+          licenseRetryBudget_.fetch_sub(1, std::memory_order_relaxed);
+        }
         // Rate limit or a CDM-level refusal: more requests would only dig deeper.
         if (licStatus == -1021 || licErrorCode == -42585) break;
       }
@@ -595,8 +626,10 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         }
         // The CDM build is the other known cause of refused Apple licenses
         // (4.10.3050.0 was broken), so name it in the only channel the user has.
-        reason += QStringLiteral(" [%1 Versuche, CDM %2]")
+        reason += QStringLiteral(" [%1 Versuche, ID %2, PSSH %3, CDM %4]")
                       .arg(attemptsMade)
+                      .arg(lastAdamId)
+                      .arg(QString::fromLatin1(widevine.source))
                       .arg(QString::fromStdString(cdm_->cdmVersion()));
         cdm_->closeSession(session->cdmSessionId);
         // A refused license must not leave the user with silence: play the
