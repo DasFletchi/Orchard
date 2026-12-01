@@ -100,6 +100,8 @@ class AudioPlayer final : public QObject {
 
   std::atomic<uint64_t> generation_{0};
   std::atomic<bool> cancelFlag_{false};
+  /// License-request variant that worked last (-1: still the web player's one).
+  std::atomic<int> licenseVariantHint_{-1};
   std::thread worker_;
   QTimer* pollTimer_ = nullptr;
 };

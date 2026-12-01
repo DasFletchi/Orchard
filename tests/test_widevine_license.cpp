@@ -54,6 +54,27 @@ int main(int argc, char* argv[]) {
   assert(!json.contains(QStringLiteral("X-Apple-Renewal")));
   assert(json.size() == 6);
 
+  // Retry matrix: the web player's variant first, then the PSSH spelling, then
+  // the ids the player already knew, then the catalog id of a library row.
+  const std::string keyUri = "data:text/plain;base64,AAECAw==";
+  const auto matrix = orchard::widevineLicenseAttempts(
+      keyUri, pssh, "111", "222", "333", /*isLibrary=*/true);
+  assert(matrix.size() == 4);
+  assert(matrix[0].uri == "data:;base64,AAECAw==");
+  assert(matrix[0].adamId == "111");
+  assert(matrix[0].isLibrary);
+  assert(matrix[1].uri == "data:;base64," + base64(pssh));
+  assert(matrix[1].adamId == "111");
+  assert(matrix[2].adamId == "222");
+  assert(matrix[3].adamId == "333");
+  assert(!matrix[3].isLibrary);
+
+  // Equal ids collapse to one attempt, and a catalog row has no catalog variant.
+  const auto deduped = orchard::widevineLicenseAttempts(keyUri, pssh, "111", "111", "", false);
+  assert(deduped.size() == 2);
+  assert(deduped[1].uri == "data:;base64," + base64(pssh));
+  assert(orchard::widevineLicenseAttempts(keyUri, pssh, "", "", "", false).empty());
+
   std::printf("widevine license request ok\n");
   return 0;
 }

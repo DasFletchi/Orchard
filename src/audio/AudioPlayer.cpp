@@ -115,6 +115,9 @@ WidevineKey resolveWidevineKey(const Mp4InitInfo& init, const std::vector<HlsKey
 HttpClient::HeaderList buildAppleHeaders(const QString& devToken, const QString& userToken) {
   return {
       {"Authorization", "Bearer " + devToken.toStdString()},
+      // The license endpoint is known to look at both spellings; neither is a
+      // duplicate of the other, so send both.
+      {"X-Apple-Music-User-Token", userToken.toStdString()},
       {"Media-User-Token", userToken.toStdString()},
       {"Origin", "https://music.apple.com"},
       {"Referer", "https://music.apple.com/"},
@@ -428,47 +431,92 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         return;
       }
 
-      // What the web player sends: the asset is named as
-      // `data:;base64,<key uri payload>` (the HLS key URI itself is never
-      // forwarded), with no renewal header on a fresh request. See
-      // WidevineLicense.h — kept out of this worker so it can be tested.
-      const std::string licenseUri = widevineLicenseUri(keyUri, pssh);
-      traceStream(QStringLiteral("license request uri=%1 challenge=%2 adamId=%3")
-                      .arg(QString::fromStdString(licenseUri).left(64))
-                      .arg(challenge.size())
-                      .arg(resolvedSongId));
-      const HttpResponse licResp = HttpClient::postJson(
-          licenseUrl.toStdString(),
-          widevineLicenseBody(challenge, licenseUri, resolvedSongId.toStdString(), isLibraryItem),
-          headers, &cancel);
-      if (aborted()) {
+      // What the web player sends first: the asset is named as
+      // `data:;base64,<key uri payload>`, with no renewal header on a fresh
+      // request. Apple's refusal statuses do not name the offending field, so a
+      // refused license is retried with the other plausible id/uri pairs while
+      // the same CDM challenge is reused. See WidevineLicense.h.
+      const auto attempts = widevineLicenseAttempts(
+          keyUri, pssh, resolvedSongId.toStdString(), songId.toStdString(),
+          catalogId.toStdString(), isLibraryItem);
+      if (attempts.empty()) {
         cdm_->closeSession(session->cdmSessionId);
+        const QString reason = QStringLiteral("Für diesen Titel fehlt eine Lizenz-ID – Vorschau läuft.");
+        if (fallbackToPreview(reason)) return;
+        QMetaObject::invokeMethod(this, [this, reason] {
+          setState(PlaybackState::Stopped);
+          emit errorOccurred(reason);
+        }, Qt::QueuedConnection);
         return;
       }
+      const int attemptCount = static_cast<int>(attempts.size());
+      int startIndex = licenseVariantHint_.load(std::memory_order_relaxed);
+      if (startIndex < 0 || startIndex >= attemptCount) startIndex = 0;
 
-      const QJsonObject licJson =
-          QJsonDocument::fromJson(QByteArray::fromStdString(licResp.text())).object();
-      const QString licB64 = licJson.value(QStringLiteral("license")).toString();
-      const int licErrorCode = licJson.value(QStringLiteral("errorCode")).toInt();
-      const QString licMessage = licJson.value(QStringLiteral("message")).toString();
-      traceStream(QStringLiteral("license http=%1 bytes=%2 fields=%3 error=%4 body=%5")
-                      .arg(licResp.statusCode)
-                      .arg(licB64.size())
-                      .arg(QStringList(licJson.keys()).join(QLatin1Char(',')))
-                      .arg(licErrorCode)
-                      .arg(QString::fromStdString(licResp.text()).left(200)));
-      if (!licResp.ok() || licB64.isEmpty()) {
+      HttpResponse licResp;
+      QJsonObject licJson;
+      QString licB64;
+      int licErrorCode = 0;
+      int licStatus = 0;
+      QString licMessage;
+      bool licensed = false;
+      int winningIndex = -1;
+      for (int n = 0; n < attemptCount && !licensed; ++n) {
+        const int index = (startIndex + n) % attemptCount;
+        const LicenseAttempt& attempt = attempts[static_cast<size_t>(index)];
+        licResp = HttpClient::postJson(
+            licenseUrl.toStdString(),
+            widevineLicenseBody(challenge, attempt.uri, attempt.adamId, attempt.isLibrary),
+            headers, &cancel);
+        if (aborted()) {
+          cdm_->closeSession(session->cdmSessionId);
+          return;
+        }
+
+        licJson = QJsonDocument::fromJson(QByteArray::fromStdString(licResp.text())).object();
+        licB64 = licJson.value(QStringLiteral("license")).toString();
+        licErrorCode = licJson.value(QStringLiteral("errorCode")).toInt();
+        licStatus = licJson.value(QStringLiteral("status")).toInt();
+        licMessage = licJson.value(QStringLiteral("message")).toString();
+        licensed = licResp.ok() && !licB64.isEmpty();
+        traceStream(QStringLiteral(
+                        "license attempt=%1/%2 adam=%3 library=%4 http=%5 status=%6 error=%7 "
+                        "bytes=%8 body=%9")
+                        .arg(n + 1)
+                        .arg(attemptCount)
+                        .arg(QString::fromStdString(attempt.adamId))
+                        .arg(attempt.isLibrary)
+                        .arg(licResp.statusCode)
+                        .arg(licStatus)
+                        .arg(licErrorCode)
+                        .arg(licB64.size())
+                        .arg(QString::fromStdString(licResp.text()).left(160)));
+        if (licensed) {
+          winningIndex = index;
+          break;
+        }
+        // Rate limit or a CDM-level refusal: more requests would only dig deeper.
+        if (licStatus == -1021 || licErrorCode == -42585) break;
+      }
+
+      if (!licensed) {
         const QString bodySnippet = QString::fromStdString(licResp.text()).simplified().left(160);
         QString reason = QStringLiteral("Widevine-Lizenz abgelehnt (HTTP %1")
                              .arg(licResp.statusCode);
+        if (licStatus != 0) reason += QStringLiteral(", Status %1").arg(licStatus);
         if (licErrorCode != 0) reason += QStringLiteral(", Code %1").arg(licErrorCode);
         if (!licMessage.isEmpty()) reason += QStringLiteral(": %1").arg(licMessage);
         reason += QLatin1Char(')');
-        // A 400 whose body carries no message is otherwise undiagnosable
+        // A refusal whose body carries no message is otherwise undiagnosable
         // without the debug trace.
         if (licErrorCode == 0 && licMessage.isEmpty() && !bodySnippet.isEmpty()) {
           reason += QStringLiteral(" – %1").arg(bodySnippet);
         }
+        // The CDM build is the other known cause of refused Apple licenses
+        // (4.10.3050.0 was broken), so name it in the only channel the user has.
+        reason += QStringLiteral(" [%1 Versuche, CDM %2]")
+                      .arg(attemptCount)
+                      .arg(QString::fromStdString(cdm_->cdmVersion()));
         cdm_->closeSession(session->cdmSessionId);
         // A refused license must not leave the user with silence: play the
         // preview and keep the reason visible.
@@ -478,6 +526,11 @@ void AudioPlayer::playAppleTrack(const QString& songId,
           emit errorOccurred(reason);
         }, Qt::QueuedConnection);
         return;
+      }
+
+      if (winningIndex >= 0) {
+        // Start from the combination that worked for the rest of the session.
+        licenseVariantHint_.store(winningIndex, std::memory_order_relaxed);
       }
 
       const QByteArray licBytes = QByteArray::fromBase64(licB64.toLatin1());

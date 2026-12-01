@@ -26,6 +26,36 @@ std::string widevineLicenseUri(const std::string& keyUri,
   return "data:;base64," + toBase64(pssh).toStdString();
 }
 
+std::vector<LicenseAttempt> widevineLicenseAttempts(
+    const std::string& keyUri, const std::vector<uint8_t>& pssh,
+    const std::string& playbackAdamId, const std::string& inputSongId,
+    const std::string& catalogId, bool isLibrary) {
+  const std::string psshUri = widevineLicenseUri({}, pssh);
+  const std::string keyUriData = widevineLicenseUri(keyUri, pssh);
+
+  std::vector<LicenseAttempt> out;
+  auto add = [&out](LicenseAttempt attempt) {
+    if (attempt.adamId.empty() || attempt.uri.empty()) return;
+    for (const auto& existing : out) {
+      if (existing.uri == attempt.uri && existing.adamId == attempt.adamId &&
+          existing.isLibrary == attempt.isLibrary) {
+        return;
+      }
+    }
+    out.push_back(std::move(attempt));
+  };
+
+  // What the web player sends.
+  add({keyUriData, playbackAdamId, isLibrary});
+  // Same asset, but named as the PSSH inside the CDM challenge.
+  add({psshUri, playbackAdamId, isLibrary});
+  // The id the user actually pressed play on (catalog id for catalog rows).
+  add({keyUriData, inputSongId, isLibrary});
+  // A library row also has a catalog id: Apple licenses that under the catalog id.
+  if (isLibrary) add({keyUriData, catalogId, false});
+  return out;
+}
+
 std::string widevineLicenseBody(const std::vector<uint8_t>& challenge,
                                 const std::string& uri,
                                 const std::string& adamId,
