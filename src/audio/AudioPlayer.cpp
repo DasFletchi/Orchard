@@ -171,7 +171,6 @@ AudioPlayer::AudioPlayer(QObject* parent)
 AudioPlayer::~AudioPlayer() {
   cancelWorker();
   teardownPipeline();
-  if (teardownThread_.joinable()) teardownThread_.join();
   if (cdm_) {
     std::lock_guard<std::mutex> lock(sessionMutex_);
     if (activeSession_ && !activeSession_->cdmSessionId.empty()) {
@@ -974,20 +973,18 @@ void AudioPlayer::teardownPipeline() {
     gst_->volume = nullptr;
   }
   if (!pipeline) return;
-  // A previous shutdown is normally finished already; joining keeps at most one
-  // helper thread alive and releases its GStreamer reference before the next.
-  if (teardownThread_.joinable()) teardownThread_.join();
-  teardownThread_ = std::thread([pipeline]() {
-    const auto started = std::chrono::steady_clock::now();
-    gst_element_set_state(pipeline, GST_STATE_NULL);
-    gst_object_unref(pipeline);
-    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                               std::chrono::steady_clock::now() - started)
-                               .count();
-    if (elapsedMs > 500) {
-      traceStream(QStringLiteral("pipeline teardown took %1 ms").arg(elapsedMs));
-    }
-  });
+  // Synchronous on purpose: a device must never be opened by the next pipeline
+  // while the previous sink is still shutting down. Only the mutex is released
+  // here, so the running worker cannot be blocked behind this call.
+  const auto started = std::chrono::steady_clock::now();
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(pipeline);
+  const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - started)
+                             .count();
+  if (elapsedMs > 500) {
+    traceStream(QStringLiteral("pipeline teardown took %1 ms").arg(elapsedMs));
+  }
 }
 
 void AudioPlayer::pause() {
@@ -1119,8 +1116,8 @@ qint64 AudioPlayer::positionMs() const {
 void AudioPlayer::stopWithError(const QString& reason) {
   // Called on the UI thread. The worker is cancelled without joining (a request
   // may still be in flight); the generation bump makes its late results
-  // harmless. Tearing the pipeline down stops audio that is already queued, so
-  // the speaker cannot keep playing while the UI says stopped.
+  // harmless. The synchronous teardown stops queued audio before the state and
+  // message change, so the speaker cannot keep playing while the UI says stopped.
   generation_.fetch_add(1, std::memory_order_relaxed);
   cancelFlag_.store(true, std::memory_order_relaxed);
   teardownPipeline();
@@ -1151,13 +1148,20 @@ void AudioPlayer::pollBusAndPosition() {
     emit positionChanged(pos);
     // A pipeline can be "PLAYING" while its clock never moves (no device, dead
     // sink). Stop pretending to play and say so instead of spinning forever.
-    if (!uriMode) {
+    // A preview (uri mode) only provides evidence once its duration is known.
+    {
       const auto now = std::chrono::steady_clock::now();
-      if (pos != watchdogPosMs_) {
+      const bool evidence =
+          uriMode ? durationMs_ > 0 : buffersPushed_.load(std::memory_order_relaxed) > 0;
+      if (!evidence) {
+        watchdogPosMs_ = -1;
+        watchdogSince_ = now;
+        watchdogReported_ = false;
+      } else if (pos != watchdogPosMs_) {
         watchdogPosMs_ = pos;
         watchdogSince_ = now;
         watchdogReported_ = false;
-      } else if (buffersPushed_.load(std::memory_order_relaxed) > 0 && !watchdogReported_ &&
+      } else if (!watchdogReported_ &&
                  std::chrono::duration_cast<std::chrono::milliseconds>(now - watchdogSince_)
                          .count() > 8000) {
         watchdogReported_ = true;

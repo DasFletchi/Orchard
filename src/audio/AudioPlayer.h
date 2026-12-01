@@ -120,10 +120,6 @@ class AudioPlayer final : public QObject {
   std::chrono::steady_clock::time_point watchdogSince_{};
   bool watchdogReported_ = false;
   std::thread worker_;
-  /// Runs the sink shutdown off the UI thread: a sink that hangs in a state
-  /// change must not freeze the window. Joined before the next teardown and in
-  /// the destructor.
-  std::thread teardownThread_;
   QTimer* pollTimer_ = nullptr;
 };
 
