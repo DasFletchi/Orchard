@@ -171,6 +171,7 @@ AudioPlayer::AudioPlayer(QObject* parent)
 AudioPlayer::~AudioPlayer() {
   cancelWorker();
   teardownPipeline();
+  if (teardownThread_.joinable()) teardownThread_.join();
   if (cdm_) {
     std::lock_guard<std::mutex> lock(sessionMutex_);
     if (activeSession_ && !activeSession_->cdmSessionId.empty()) {
@@ -195,7 +196,6 @@ void AudioPlayer::setState(PlaybackState s) {
     watchdogPosMs_ = -1;
     watchdogReported_ = false;
     watchdogSince_ = std::chrono::steady_clock::now();
-    buffersPushed_.store(0, std::memory_order_relaxed);
   }
   if (pollTimer_) {
     if (s == PlaybackState::Playing || s == PlaybackState::Loading) {
@@ -226,6 +226,9 @@ void AudioPlayer::cancelWorker() {
 void AudioPlayer::startWorker(
     std::function<void(uint64_t gen, const std::atomic<bool>& cancel)> task) {
   cancelWorker();
+  // A fresh worker has handed nothing to the pipeline yet; the stall watchdog
+  // must not inherit the previous track's evidence.
+  buffersPushed_.store(0, std::memory_order_relaxed);
   const uint64_t gen = generation_.load(std::memory_order_relaxed);
   worker_ = std::thread([this, gen, task = std::move(task)]() { task(gen, cancelFlag_); });
 }
@@ -561,8 +564,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       // Extra variants are a bounded resource: once the session used them up,
       // each track still gets its primary request, never a retry storm.
       const bool allowRetries = licenseRetryBudget_.load(std::memory_order_relaxed) > 0;
-      const int attemptCount =
-          allowRetries ? static_cast<int>(attempts.size()) : std::min(1, static_cast<int>(attempts.size()));
+      const int attemptCount = allowRetries ? static_cast<int>(attempts.size()) : 1;
       // The hint names the variant kind that worked last, not an index: the
       // attempt list differs per track, so an index would point at another
       // combination on the next title.
@@ -736,10 +738,8 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
     // A track switch cancels the worker; its late decryption result must not
     // stop the track that already replaced it.
     if (aborted()) return;
-    QMetaObject::invokeMethod(this, [this, reason] {
-      setState(PlaybackState::Stopped);
-      emit errorOccurred(reason);
-    }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, [this, reason] { stopWithError(reason); },
+                              Qt::QueuedConnection);
   };
 
   for (size_t i = startSeg; i < session->playlist.segments.size(); ++i) {
@@ -820,7 +820,11 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
         if (!aborted()) pushFailed = true;
         break;
       }
-      buffersPushed_.fetch_add(1, std::memory_order_relaxed);
+      if (buffersPushed_.fetch_add(1, std::memory_order_relaxed) == 0) {
+        traceStream(QStringLiteral("first buffer pts=%1 ns bytes=%2")
+                        .arg(f.ptsNs)
+                        .arg(f.data.size()));
+      }
     }
     gst_object_unref(appsrcRef);
 
@@ -836,6 +840,8 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
     std::lock_guard<std::mutex> lock(gstMutex_);
     if (gst_->appsrc) {
       gst_app_src_end_of_stream(GST_APP_SRC(gst_->appsrc));
+      traceStream(QStringLiteral("eos queued after %1 buffers")
+                      .arg(buffersPushed_.load(std::memory_order_relaxed)));
     }
   }
 }
@@ -907,7 +913,10 @@ bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConf
   }
   // Never hold the mutex across a state change: the UI polls the pipeline every
   // 120 ms and must not inherit a blocking sink start.
-  gst_element_set_state(pipeline, GST_STATE_PLAYING);
+  const GstStateChangeReturn stateRet = gst_element_set_state(pipeline, GST_STATE_PLAYING);
+  traceStream(QStringLiteral("pipeline sink=%1 state=%2")
+                  .arg(QString::fromLatin1(GST_ELEMENT_NAME(sink)))
+                  .arg(static_cast<int>(stateRet)));
   return true;
 }
 
@@ -948,7 +957,10 @@ bool AudioPlayer::setupUriPipeline(const QString& uri) {
     gst_->volume = vol;
     gst_->isUriMode = true;
   }
-  gst_element_set_state(pipeline, GST_STATE_PLAYING);
+  const GstStateChangeReturn stateRet = gst_element_set_state(pipeline, GST_STATE_PLAYING);
+  traceStream(QStringLiteral("preview sink=%1 state=%2")
+                  .arg(QString::fromLatin1(GST_ELEMENT_NAME(sink)))
+                  .arg(static_cast<int>(stateRet)));
   return true;
 }
 
@@ -962,41 +974,49 @@ void AudioPlayer::teardownPipeline() {
     gst_->volume = nullptr;
   }
   if (!pipeline) return;
-  const auto started = std::chrono::steady_clock::now();
-  gst_element_set_state(pipeline, GST_STATE_NULL);
-  const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                             std::chrono::steady_clock::now() - started)
-                             .count();
-  if (elapsedMs > 500) {
-    traceStream(QStringLiteral("pipeline teardown took %1 ms").arg(elapsedMs));
-  }
-  gst_object_unref(pipeline);
+  // A previous shutdown is normally finished already; joining keeps at most one
+  // helper thread alive and releases its GStreamer reference before the next.
+  if (teardownThread_.joinable()) teardownThread_.join();
+  teardownThread_ = std::thread([pipeline]() {
+    const auto started = std::chrono::steady_clock::now();
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(pipeline);
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now() - started)
+                               .count();
+    if (elapsedMs > 500) {
+      traceStream(QStringLiteral("pipeline teardown took %1 ms").arg(elapsedMs));
+    }
+  });
 }
 
 void AudioPlayer::pause() {
-  bool changed = false;
+  GstElement* pipeline = nullptr;
   {
     std::lock_guard<std::mutex> lock(gstMutex_);
     if (gst_->pipeline && state_ == PlaybackState::Playing) {
-      gst_element_set_state(gst_->pipeline, GST_STATE_PAUSED);
-      changed = true;
+      pipeline = GST_ELEMENT(gst_object_ref(gst_->pipeline));
     }
   }
-  // Emit outside the lock: QML slots may read position/duration, which takes
-  // the same mutex and would deadlock when the signal is emitted under it.
-  if (changed) setState(PlaybackState::Paused);
+  if (!pipeline) return;
+  // State changes stay outside the mutex: the UI must never wait for a sink.
+  gst_element_set_state(pipeline, GST_STATE_PAUSED);
+  gst_object_unref(pipeline);
+  setState(PlaybackState::Paused);
 }
 
 void AudioPlayer::resume() {
-  bool changed = false;
+  GstElement* pipeline = nullptr;
   {
     std::lock_guard<std::mutex> lock(gstMutex_);
     if (gst_->pipeline && state_ == PlaybackState::Paused) {
-      gst_element_set_state(gst_->pipeline, GST_STATE_PLAYING);
-      changed = true;
+      pipeline = GST_ELEMENT(gst_object_ref(gst_->pipeline));
     }
   }
-  if (changed) setState(PlaybackState::Playing);
+  if (!pipeline) return;
+  gst_element_set_state(pipeline, GST_STATE_PLAYING);
+  gst_object_unref(pipeline);
+  setState(PlaybackState::Playing);
 }
 
 void AudioPlayer::togglePlayPause() {
@@ -1023,11 +1043,18 @@ void AudioPlayer::seekMs(qint64 positionMs) {
   }
 
   if (!session) {
-    std::lock_guard<std::mutex> lock(gstMutex_);
-    if (gst_->pipeline && gst_->isUriMode) {
-      gst_element_seek_simple(gst_->pipeline, GST_FORMAT_TIME,
+    GstElement* pipeline = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(gstMutex_);
+      if (gst_->pipeline && gst_->isUriMode) {
+        pipeline = GST_ELEMENT(gst_object_ref(gst_->pipeline));
+      }
+    }
+    if (pipeline) {
+      gst_element_seek_simple(pipeline, GST_FORMAT_TIME,
                               static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT),
                               positionMs * GST_MSECOND);
+      gst_object_unref(pipeline);
     }
     return;
   }
@@ -1044,10 +1071,15 @@ void AudioPlayer::seekMs(qint64 positionMs) {
   seekBaseMs_.store(clampedMs, std::memory_order_relaxed);
 
   {
-    std::lock_guard<std::mutex> lock(gstMutex_);
-    if (gst_->appsrc) {
-      gst_element_send_event(gst_->appsrc, gst_event_new_flush_start());
-      gst_element_send_event(gst_->appsrc, gst_event_new_flush_stop(TRUE));
+    GstElement* appsrc = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(gstMutex_);
+      if (gst_->appsrc) appsrc = GST_ELEMENT(gst_object_ref(gst_->appsrc));
+    }
+    if (appsrc) {
+      gst_element_send_event(appsrc, gst_event_new_flush_start());
+      gst_element_send_event(appsrc, gst_event_new_flush_stop(TRUE));
+      gst_object_unref(appsrc);
     }
   }
 
@@ -1084,6 +1116,18 @@ qint64 AudioPlayer::positionMs() const {
   return result;
 }
 
+void AudioPlayer::stopWithError(const QString& reason) {
+  // Called on the UI thread. The worker is cancelled without joining (a request
+  // may still be in flight); the generation bump makes its late results
+  // harmless. Tearing the pipeline down stops audio that is already queued, so
+  // the speaker cannot keep playing while the UI says stopped.
+  generation_.fetch_add(1, std::memory_order_relaxed);
+  cancelFlag_.store(true, std::memory_order_relaxed);
+  teardownPipeline();
+  setState(PlaybackState::Stopped);
+  emit errorOccurred(reason);
+}
+
 void AudioPlayer::pollBusAndPosition() {
   GstElement* busOwner = nullptr;
   bool uriMode = false;
@@ -1118,13 +1162,7 @@ void AudioPlayer::pollBusAndPosition() {
                          .count() > 8000) {
         watchdogReported_ = true;
         gst_object_unref(busOwner);
-        // Cancel without joining (the worker may be in a bounded request), then
-        // really stop the sink so the UI and the sound agree.
-        generation_.fetch_add(1, std::memory_order_relaxed);
-        cancelFlag_.store(true, std::memory_order_relaxed);
-        teardownPipeline();
-        setState(PlaybackState::Stopped);
-        emit errorOccurred(QStringLiteral(
+        stopWithError(QStringLiteral(
             "Audioausgabe liefert keinen Ton (GStreamer/PipeWire) – bitte Ausgabegerät prüfen."));
         return;
       }

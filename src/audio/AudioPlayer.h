@@ -73,6 +73,10 @@ class AudioPlayer final : public QObject {
                         uint16_t channels);
   bool setupUriPipeline(const QString& uri);
   void teardownPipeline();
+  /// Stops sound, playback state and worker together, then reports why. Every
+  /// failure while audio may already be queued goes through here so the UI and
+  /// the speaker never disagree.
+  void stopWithError(const QString& reason);
   void pollBusAndPosition();
   void pushFramesForSegmentRange(std::shared_ptr<TrackSession> session,
                                  size_t startSeg,
@@ -116,6 +120,10 @@ class AudioPlayer final : public QObject {
   std::chrono::steady_clock::time_point watchdogSince_{};
   bool watchdogReported_ = false;
   std::thread worker_;
+  /// Runs the sink shutdown off the UI thread: a sink that hangs in a state
+  /// change must not freeze the window. Joined before the next teardown and in
+  /// the destructor.
+  std::thread teardownThread_;
   QTimer* pollTimer_ = nullptr;
 };
 
