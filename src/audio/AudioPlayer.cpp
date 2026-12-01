@@ -109,11 +109,13 @@ WidevineKey resolveWidevineKey(const Mp4InitInfo& init, const std::vector<HlsKey
   return out;
 }
 
+// Exactly the header set Apple's web player uses. Sending the user token twice
+// under two names (and once under a non-standard name) only gives the license
+// endpoint another reason to answer 400.
 HttpClient::HeaderList buildAppleHeaders(const QString& devToken, const QString& userToken) {
   return {
       {"Authorization", "Bearer " + devToken.toStdString()},
-      {"X-Apple-Music-User-Token", userToken.toStdString()},
-      {"media-user-token", userToken.toStdString()},
+      {"Media-User-Token", userToken.toStdString()},
       {"Origin", "https://music.apple.com"},
       {"Referer", "https://music.apple.com/"},
       {"Accept", "application/json"},
@@ -473,17 +475,20 @@ void AudioPlayer::playAppleTrack(const QString& songId,
                       .arg(QString::fromStdString(licResp.text()).left(200)));
       if (!licResp.ok() || licB64.isEmpty()) {
         const QString bodySnippet = QString::fromStdString(licResp.text()).simplified().left(160);
-        QMetaObject::invokeMethod(this, [this, licResp, licErrorCode, licMessage, bodySnippet] {
-          QString reason = QStringLiteral("Widevine-Lizenz abgelehnt (HTTP %1")
-                               .arg(licResp.statusCode);
-          if (licErrorCode != 0) reason += QStringLiteral(", Code %1").arg(licErrorCode);
-          if (!licMessage.isEmpty()) reason += QStringLiteral(": %1").arg(licMessage);
-          reason += QLatin1Char(')');
-          // A 400 whose body carries no message is otherwise undiagnosable
-          // without the debug trace.
-          if (licErrorCode == 0 && licMessage.isEmpty() && !bodySnippet.isEmpty()) {
-            reason += QStringLiteral(" – %1").arg(bodySnippet);
-          }
+        QString reason = QStringLiteral("Widevine-Lizenz abgelehnt (HTTP %1")
+                             .arg(licResp.statusCode);
+        if (licErrorCode != 0) reason += QStringLiteral(", Code %1").arg(licErrorCode);
+        if (!licMessage.isEmpty()) reason += QStringLiteral(": %1").arg(licMessage);
+        reason += QLatin1Char(')');
+        // A 400 whose body carries no message is otherwise undiagnosable
+        // without the debug trace.
+        if (licErrorCode == 0 && licMessage.isEmpty() && !bodySnippet.isEmpty()) {
+          reason += QStringLiteral(" – %1").arg(bodySnippet);
+        }
+        // A refused license must not leave the user with silence: play the
+        // preview and keep the reason visible.
+        if (fallbackToPreview(reason)) return;
+        QMetaObject::invokeMethod(this, [this, reason] {
           setState(PlaybackState::Stopped);
           emit errorOccurred(reason);
         }, Qt::QueuedConnection);
@@ -495,6 +500,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
           reinterpret_cast<const uint8_t*>(licBytes.constData()),
           reinterpret_cast<const uint8_t*>(licBytes.constData()) + licBytes.size());
       if (!cdm_->updateSession(session->cdmSessionId, licVec, &cdmErr)) {
+        if (fallbackToPreview(QString::fromStdString(cdmErr))) return;
         QMetaObject::invokeMethod(this, [this, cdmErr] {
           setState(PlaybackState::Stopped);
           emit errorOccurred(QString::fromStdString(cdmErr));

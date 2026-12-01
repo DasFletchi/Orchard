@@ -1,0 +1,24 @@
+#!/bin/bash
+HERE="$(dirname "$(readlink -f "$0")")"
+export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export QT_PLUGIN_PATH="$HERE/usr/plugins"
+export QML2_IMPORT_PATH="$HERE/usr/qml"
+export QML_IMPORT_PATH="$HERE/usr/qml"
+export QTWEBENGINE_RESOURCES_PATH="$HERE/usr/resources"
+export QTWEBENGINE_LOCALES_PATH="$HERE/usr/translations/qtwebengine_locales"
+export QTWEBENGINEPROCESS_PATH="$HERE/usr/libexec/QtWebEngineProcess"
+# Lets a mounted AppImage serve its own icon/desktop files, so panels that read
+# XDG data dirs find the current icon even without an integration step.
+export XDG_DATA_DIRS="$HERE/usr/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+
+# Qt is bundled; GStreamer, cURL, SQLite and the X11/GL/font stack come from the host.
+missing="$(ldd "$HERE/usr/bin/orchard" 2>/dev/null | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')"
+if [ -n "$missing" ]; then
+    echo "Orchard: fehlende Systembibliotheken: $missing" >&2
+    echo "GStreamer wird fuer die Wiedergabe gebraucht; X11/GL/Fontconfig sind auf jedem Desktop vorhanden." >&2
+    echo "Arch Linux:     sudo pacman -S gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad" >&2
+    echo "Debian/Ubuntu:  sudo apt install libgstreamer1.0-0 libgstreamer-plugins-base1.0-0" >&2
+    exit 1
+fi
+
+exec "$HERE/usr/bin/orchard" "$@"
