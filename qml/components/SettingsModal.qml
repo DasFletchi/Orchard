@@ -7,7 +7,9 @@ Rectangle {
     id: root
     signal closeRequested()
 
-    property bool advancedOpen: false
+    // Without the login helper (slim AppImage) the token field is the sign-in
+    // path, so it opens right away instead of the dead "Anmelden" button.
+    property bool advancedOpen: !app.authHelperAvailable
 
     color: "#AA000000"
     anchors.fill: parent
@@ -139,6 +141,7 @@ Rectangle {
                             border.width: app.signedIn ? 1 : 0
                             border.color: Theme.border
                             activeFocusOnTab: true
+                            visible: app.signedIn || app.authHelperAvailable
 
                             Text {
                                 id: authBtnTxt
@@ -208,7 +211,7 @@ Rectangle {
 
                         Text {
                             Layout.fillWidth: true
-                            text: "Manueller Music-Token. Nur nötig, wenn die Anmeldung nicht funktioniert."
+                            text: "Manueller Music-Token. Nur nötig, wenn die Anmeldung nicht funktioniert; den Wert liefert music.apple.com in den Entwicklertools (Netzwerk → media-user-token)."
                             color: Theme.textMuted
                             font.pixelSize: 13
                             wrapMode: Text.WordWrap

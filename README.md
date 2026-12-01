@@ -18,6 +18,14 @@ make -j"$(nproc)"
 
 Binaries are written to `build/bin/orchard` and `build/bin/orchard-auth`. A native Arch package definition is included in `packaging/PKGBUILD`.
 
+## AppImage
+`packaging/appimage.sh <appdir> <runtime> [output]` refreshes the binaries and icons, prunes what Qt's deployer copied but the app never loads (`packaging/slim-appdir.sh`) and packs the image. Two variants:
+
+- **`Orchard-x86_64.AppImage`** bundles QtWebEngine, so **Anmelden** opens Apple's login page in the one-shot helper. This is the default with embedded login.
+- **`Orchard-x86_64-slim.AppImage`** (built with `ORCHARD_SLIM_APPIMAGE=1`) drops QtWebEngine and `orchard-auth`, which makes it about a third of the size. Sign in by pasting the Music-Token under **Einstellungen → Erweitert** instead.
+
+Both need GStreamer (and fuse2 for the AppImage runtime) from the distribution; on Arch: `pacman -S gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad fuse2`.
+
 ## Keyboard Shortcuts
 | Shortcut | Action |
 | --- | --- |
