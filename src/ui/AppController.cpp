@@ -133,6 +133,9 @@ AppController::AppController(QObject* parent)
     if (cfg.contains(QStringLiteral("vinylDiscSize"))) {
       vinylSize_ = std::clamp(cfg.value(QStringLiteral("vinylDiscSize")).toInt(104), 64, 140);
     }
+    if (cfg.contains(QStringLiteral("licenseVariant"))) {
+      player_->setLicenseVariantHint(cfg.value(QStringLiteral("licenseVariant")).toInt(-1));
+    }
   }
 
   connect(tokens_, &TokenStore::credentialsChanged, this, [this]() {
@@ -411,6 +414,7 @@ AppController::~AppController() {
   cfg[QStringLiteral("discordClientId")] = discord_->clientId();
   cfg[QStringLiteral("vinylEnabled")] = vinylEnabled_;
   cfg[QStringLiteral("vinylDiscSize")] = vinylSize_;
+  cfg[QStringLiteral("licenseVariant")] = player_->licenseVariantHint();
   cache_->put(QStringLiteral("settings:app"),
               QString::fromUtf8(QJsonDocument(cfg).toJson(QJsonDocument::Compact)));
   delete cache_;

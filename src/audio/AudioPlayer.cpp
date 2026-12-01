@@ -54,6 +54,86 @@ void ensureGstInit() {
   (void)initialized;
 }
 
+void traceStream(const QString& msg);
+
+/// Counts every buffer that reaches the audio sink and, for the first few,
+/// whether the decoded PCM is digital silence. The probe only looks at the
+/// first ~4 s so it costs nothing for the rest of the track.
+GstPadProbeReturn inspectSinkBuffer(GstPad* pad, GstPadProbeInfo* info, gpointer user) {
+  auto* stats = static_cast<AudioPlayer::DecodeStats*>(user);
+  if (!stats) return GST_PAD_PROBE_OK;
+  if (stats->buffers.fetch_add(1, std::memory_order_relaxed) == 0) {
+    traceStream(QStringLiteral("first decoded buffer reached the sink"));
+  }
+  if (stats->inspected.load(std::memory_order_relaxed) >= 240) return GST_PAD_PROBE_OK;
+
+  GstBuffer* buf = GST_PAD_PROBE_INFO_BUFFER(info);
+  if (!buf) return GST_PAD_PROBE_OK;
+  GstCaps* caps = gst_pad_get_current_caps(pad);
+  if (!caps) return GST_PAD_PROBE_OK;
+  const GstStructure* s = gst_caps_get_structure(caps, 0);
+  const char* format = s ? gst_structure_get_string(s, "format") : nullptr;
+  gint rate = 0;
+  gint channels = 0;
+  if (s) {
+    gst_structure_get_int(s, "rate", &rate);
+    gst_structure_get_int(s, "channels", &channels);
+  }
+
+  bool known = false;
+  bool silent = true;
+  int bytesPerSample = 0;
+  GstMapInfo map;
+  if (format && gst_buffer_map(buf, &map, GST_MAP_READ)) {
+    if (g_str_equal(format, "S16LE")) {
+      known = true;
+      bytesPerSample = 2;
+      const auto* samples = reinterpret_cast<const int16_t*>(map.data);
+      const size_t n = std::min<size_t>(map.size / sizeof(int16_t), 8192);
+      for (size_t i = 0; i < n; ++i) {
+        if (samples[i] != 0) { silent = false; break; }
+      }
+    } else if (g_str_equal(format, "S32LE")) {
+      known = true;
+      bytesPerSample = 4;
+      const auto* samples = reinterpret_cast<const int32_t*>(map.data);
+      const size_t n = std::min<size_t>(map.size / sizeof(int32_t), 8192);
+      for (size_t i = 0; i < n; ++i) {
+        if (samples[i] != 0) { silent = false; break; }
+      }
+    } else if (g_str_equal(format, "F32LE")) {
+      known = true;
+      bytesPerSample = 4;
+      const auto* samples = reinterpret_cast<const float*>(map.data);
+      const size_t n = std::min<size_t>(map.size / sizeof(float), 8192);
+      for (size_t i = 0; i < n; ++i) {
+        if (samples[i] != 0.0f) { silent = false; break; }
+      }
+    }
+    uint64_t ns = 0;
+    if (GST_BUFFER_DURATION_IS_VALID(buf)) {
+      ns = GST_BUFFER_DURATION(buf);
+    } else if (known && rate > 0 && channels > 0 && bytesPerSample > 0) {
+      ns = static_cast<uint64_t>(map.size) * 1000000000ULL /
+           (static_cast<uint64_t>(rate) * static_cast<uint64_t>(channels) *
+            static_cast<uint64_t>(bytesPerSample));
+    }
+    gst_buffer_unmap(buf, &map);
+    gst_caps_unref(caps);
+    if (known) {
+      stats->inspected.fetch_add(1, std::memory_order_relaxed);
+      stats->inspectedNs.fetch_add(ns, std::memory_order_relaxed);
+      if (silent) {
+        stats->silent.fetch_add(1, std::memory_order_relaxed);
+        stats->silentNs.fetch_add(ns, std::memory_order_relaxed);
+      }
+    }
+    return GST_PAD_PROBE_OK;
+  }
+  gst_caps_unref(caps);
+  return GST_PAD_PROBE_OK;
+}
+
 GstElement* createPreferredAudioSink() {
   GstElement* sink = gst_element_factory_make("pipewiresink", "orchard-sink");
   if (sink) {
@@ -228,6 +308,13 @@ void AudioPlayer::startWorker(
   // A fresh worker has handed nothing to the pipeline yet; the stall watchdog
   // must not inherit the previous track's evidence.
   buffersPushed_.store(0, std::memory_order_relaxed);
+  decodeStats_.buffers.store(0, std::memory_order_relaxed);
+  decodeStats_.inspected.store(0, std::memory_order_relaxed);
+  decodeStats_.silent.store(0, std::memory_order_relaxed);
+  decodeStats_.inspectedNs.store(0, std::memory_order_relaxed);
+  decodeStats_.silentNs.store(0, std::memory_order_relaxed);
+  decodeSince_ = std::chrono::steady_clock::time_point{};
+  decodeFallbackDone_ = false;
   const uint64_t gen = generation_.load(std::memory_order_relaxed);
   worker_ = std::thread([this, gen, task = std::move(task)]() { task(gen, cancelFlag_); });
 }
@@ -249,6 +336,17 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     return;
   }
 
+  fallbackPreviewUrl_ = fallbackPreviewUrl;
+  decodeFallbackDone_ = false;
+
+  // Show the buffering state before the synchronous teardown and CDM session
+  // close: the click must feel immediate even when the old sink takes a moment.
+  seekBaseMs_.store(0, std::memory_order_relaxed);
+  durationMs_ = 0;
+  emit durationChanged(0);
+  emit positionChanged(0);
+  setState(PlaybackState::Loading);
+
   teardownPipeline();
   {
     std::lock_guard<std::mutex> lock(sessionMutex_);
@@ -257,12 +355,6 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     }
     activeSession_.reset();
   }
-
-  seekBaseMs_.store(0, std::memory_order_relaxed);
-  durationMs_ = 0;
-  emit durationChanged(0);
-  emit positionChanged(0);
-  setState(PlaybackState::Loading);
 
   const QString devTok = developerToken_;
   const QString userTok = musicUserToken_;
@@ -879,6 +971,11 @@ bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConf
     return false;
   }
 
+  traceStream(QStringLiteral("aac pipeline asc=%1B rate=%2 channels=%3")
+                  .arg(audioSpecificConfig.size())
+                  .arg(sampleRate)
+                  .arg(channels));
+
   GstCaps* caps = gst_caps_new_simple(
       "audio/mpeg", "mpegversion", G_TYPE_INT, 4, "stream-format", G_TYPE_STRING, "raw",
       "rate", G_TYPE_INT, static_cast<int>(sampleRate > 0 ? sampleRate : 44100), "channels",
@@ -901,6 +998,14 @@ bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConf
   if (!gst_element_link_many(appsrc, parse, dec, conv, resamp, vol, sink, nullptr)) {
     gst_object_unref(pipeline);
     return false;
+  }
+
+  // The sink pad is the only place that proves audio was decoded, not merely
+  // pushed upstream. The probe lives as long as the pipeline's sink.
+  if (GstPad* sinkPad = gst_element_get_static_pad(sink, "sink")) {
+    gst_pad_add_probe(sinkPad, GST_PAD_PROBE_TYPE_BUFFER, &inspectSinkBuffer, &decodeStats_,
+                      nullptr);
+    gst_object_unref(sinkPad);
   }
 
   {
@@ -1113,6 +1218,15 @@ qint64 AudioPlayer::positionMs() const {
   return result;
 }
 
+void AudioPlayer::fallBackFromDecoder(const QString& reason) {
+  const QString preview = fallbackPreviewUrl_;
+  stopWithError(reason);
+  if (preview.isEmpty()) return;
+  qualityLabel_ = QStringLiteral("Preview");
+  emit qualityChanged(qualityLabel_);
+  playDirectUrl(preview);
+}
+
 void AudioPlayer::stopWithError(const QString& reason) {
   // Called on the UI thread. The worker is cancelled without joining (a request
   // may still be in flight); the generation bump makes its late results
@@ -1146,6 +1260,34 @@ void AudioPlayer::pollBusAndPosition() {
   if (state_ == PlaybackState::Playing) {
     const qint64 pos = positionMs();
     emit positionChanged(pos);
+
+    // Pushed AAC is not proof of audible audio: a decoder that rejects every
+    // frame leaves the sink running on its clock (progress moves) while the
+    // speaker stays silent. Catch both "nothing decoded" and "only silence".
+    if (!uriMode && !decodeFallbackDone_ &&
+        buffersPushed_.load(std::memory_order_relaxed) > 0) {
+      const auto now = std::chrono::steady_clock::now();
+      if (decodeSince_ == std::chrono::steady_clock::time_point{}) decodeSince_ = now;
+      const auto waitedMs =
+          std::chrono::duration_cast<std::chrono::milliseconds>(now - decodeSince_).count();
+      const uint64_t decoded = decodeStats_.buffers.load(std::memory_order_relaxed);
+      const uint64_t inspectedNs = decodeStats_.inspectedNs.load(std::memory_order_relaxed);
+      const uint64_t silentNs = decodeStats_.silentNs.load(std::memory_order_relaxed);
+      QString reason;
+      if (waitedMs > 5000 && decoded == 0) {
+        reason = QStringLiteral(
+            "Der Decoder liefert keine Audiodaten (AAC/Entschlüsselung) – Vorschau läuft.");
+      } else if (inspectedNs >= 2500000000ULL && silentNs >= inspectedNs) {
+        reason = QStringLiteral(
+            "Der Decoder liefert nur Stille (AAC/Entschlüsselung) – Vorschau läuft.");
+      }
+      if (!reason.isEmpty()) {
+        decodeFallbackDone_ = true;
+        gst_object_unref(busOwner);
+        fallBackFromDecoder(reason);
+        return;
+      }
+    }
     // A pipeline can be "PLAYING" while its clock never moves (no device, dead
     // sink). Stop pretending to play and say so instead of spinning forever.
     // A preview (uri mode) only provides evidence once its duration is known.
@@ -1183,6 +1325,16 @@ void AudioPlayer::pollBusAndPosition() {
       setState(PlaybackState::Stopped);
       emit trackFinished();
       return;
+    }
+    if (type == GST_MESSAGE_WARNING) {
+      GError* err = nullptr;
+      gchar* debug = nullptr;
+      gst_message_parse_warning(msg, &err, &debug);
+      traceStream(QStringLiteral("gst warning: %1 (%2)")
+                      .arg(err ? QString::fromUtf8(err->message) : QString())
+                      .arg(debug ? QString::fromUtf8(debug) : QString()));
+      if (err) g_error_free(err);
+      g_free(debug);
     }
     if (type == GST_MESSAGE_ERROR) {
       GError* err = nullptr;

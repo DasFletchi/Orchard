@@ -8,11 +8,23 @@ namespace {
 
 struct CurlGlobalInit {
   CurlGlobalInit() { curl_global_init(CURL_GLOBAL_DEFAULT); }
-  ~CurlGlobalInit() { curl_global_cleanup(); }
+  // Handles are intentionally kept for the lifetime of each thread: libcurl
+  // reuses their connection cache (TLS session, DNS, keep-alive), which is what
+  // turns a track start from six handshakes into reused sockets. Tearing a
+  // handle down here would invalidate connections still held by worker threads.
+  ~CurlGlobalInit() = default;
 };
 
 void ensureCurlInit() {
   static CurlGlobalInit instance;
+}
+
+/// One easy handle per thread, reset (not destroyed) for every request. The
+/// handle keeps its connection cache, so the playlist, init segment, license
+/// and media segments share sockets instead of paying a TLS handshake each.
+CURL* threadCurlHandle() {
+  static thread_local CURL* handle = curl_easy_init();
+  return handle;
 }
 
 size_t writeCallback(char* ptr, size_t size, size_t nmemb, void* userdata) {
@@ -38,13 +50,17 @@ HttpResponse performRequest(const std::string& url,
   ensureCurlInit();
   HttpResponse resp;
 
-  CURL* curl = curl_easy_init();
+  CURL* curl = threadCurlHandle();
   if (!curl) {
     resp.error = "curl_easy_init failed";
     return resp;
   }
+  // Keeps the connection cache but clears every per-request option.
+  curl_easy_reset(curl);
 
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+  curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
+  curl_easy_setopt(curl, CURLOPT_MAXCONNECTS, 8L);
   curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
   // A stalled request must not keep a cancelled playback worker alive for
   // long: the UI joins that worker when the user switches tracks.
@@ -91,7 +107,6 @@ HttpResponse performRequest(const std::string& url,
   }
 
   if (headerList) curl_slist_free_all(headerList);
-  curl_easy_cleanup(curl);
   return resp;
 }
 

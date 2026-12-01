@@ -54,6 +54,13 @@ class AudioPlayer final : public QObject {
   QString qualityLabel() const { return qualityLabel_; }
   bool hasWidevineCdm() const;
 
+  /// License request shape that worked last (-1: not known yet). Persisting it
+  /// lets the first track after a restart skip refused variants.
+  int licenseVariantHint() const { return licenseVariantHint_.load(std::memory_order_relaxed); }
+  void setLicenseVariantHint(int kind) {
+    if (kind >= -1) licenseVariantHint_.store(kind, std::memory_order_relaxed);
+  }
+
  signals:
   void stateChanged(orchard::AudioPlayer::PlaybackState state);
   void positionChanged(qint64 positionMs);
@@ -61,6 +68,19 @@ class AudioPlayer final : public QObject {
   void qualityChanged(const QString& quality);
   void trackFinished();
   void errorOccurred(const QString& message);
+
+ public:
+  /// Buffers that actually reached the audio sink, and how many of the first
+  /// few carried digital silence. A clock that runs while nothing is decoded is
+  /// the "progress moves, no sound" failure, so it is measured instead of
+  /// guessed.
+  struct DecodeStats {
+    std::atomic<uint64_t> buffers{0};
+    std::atomic<uint64_t> inspected{0};
+    std::atomic<uint64_t> silent{0};
+    std::atomic<uint64_t> inspectedNs{0};
+    std::atomic<uint64_t> silentNs{0};
+  };
 
  private:
   struct TrackSession;
@@ -77,6 +97,9 @@ class AudioPlayer final : public QObject {
   /// failure while audio may already be queued goes through here so the UI and
   /// the speaker never disagree.
   void stopWithError(const QString& reason);
+  /// Stops a pipeline that produces no audible PCM and, when a preview URL is
+  /// known, starts the preview so the user hears sound instead of silence.
+  void fallBackFromDecoder(const QString& reason);
   void pollBusAndPosition();
   void pushFramesForSegmentRange(std::shared_ptr<TrackSession> session,
                                  size_t startSeg,
@@ -116,6 +139,12 @@ class AudioPlayer final : public QObject {
   /// report it instead of leaving the vinyl spinning forever. The watchdog only
   /// fires once the worker really handed audio to the pipeline.
   std::atomic<uint64_t> buffersPushed_{0};
+  DecodeStats decodeStats_;
+  std::chrono::steady_clock::time_point decodeSince_{};
+  bool decodeFallbackDone_ = false;
+  /// Preview Apple handed along with the full track, used when the full audio
+  /// path turns out to be inaudible.
+  QString fallbackPreviewUrl_;
   qint64 watchdogPosMs_ = -1;
   std::chrono::steady_clock::time_point watchdogSince_{};
   bool watchdogReported_ = false;
