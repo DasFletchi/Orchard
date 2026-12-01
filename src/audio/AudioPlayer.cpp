@@ -83,13 +83,18 @@ struct WidevineKey {
   const char* source = "none";
 };
 
+std::string firstKeyUri(const std::vector<HlsKeyInfo>& keys) {
+  for (const auto& key : keys) {
+    if (!key.uri.empty()) return key.uri;
+  }
+  return {};
+}
+
 /// Prefers the init segment's `pssh`, then any playlist key, then a PSSH rebuilt
 /// from the `tenc` KID, and reports which source produced the result.
 WidevineKey resolveWidevineKey(const Mp4InitInfo& init, const std::vector<HlsKeyInfo>& keys) {
   WidevineKey out;
-  for (const auto& key : keys) {
-    if (out.uri.empty()) out.uri = key.uri;
-  }
+  out.uri = firstKeyUri(keys);
   if (!init.widevinePssh.empty()) {
     out.pssh = init.widevinePssh;
     out.source = "init";
@@ -363,97 +368,111 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       return;
     }
 
-    // Acquire Widevine service certificate + content license
-    if (!certUrl.isEmpty()) {
-      const std::string datedCertUrl =
-          certUrl.toStdString() + "?t=" +
-          std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
-                             std::chrono::system_clock::now().time_since_epoch())
-                             .count());
-      const HttpResponse certResp = HttpClient::get(datedCertUrl, {}, &cancel);
-      if (aborted()) return;
-      if (certResp.ok() && !certResp.body.empty()) {
-        std::string certErr;
-        cdm_->setServerCertificate(certResp.body, &certErr);
+    // Clear streams (Apple serves them for some uploaded/matched library items)
+    // need no certificate, no PSSH and no license: the decryptor passes samples
+    // through unchanged, so the pipeline can start right away.
+    const bool needsLicense =
+        session->initInfo.scheme != WidevineCdmHost::Scheme::Unencrypted;
+    traceStream(QStringLiteral("scheme=%1 needsLicense=%2")
+                    .arg(static_cast<int>(session->initInfo.scheme))
+                    .arg(needsLicense));
+
+    if (needsLicense) {
+      // Acquire Widevine service certificate + content license
+      if (!certUrl.isEmpty()) {
+        const std::string datedCertUrl =
+            certUrl.toStdString() + "?t=" +
+            std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::system_clock::now().time_since_epoch())
+                               .count());
+        const HttpResponse certResp = HttpClient::get(datedCertUrl, {}, &cancel);
+        if (aborted()) return;
+        if (certResp.ok() && !certResp.body.empty()) {
+          std::string certErr;
+          cdm_->setServerCertificate(certResp.body, &certErr);
+        }
       }
-    }
 
-    const WidevineKey widevine = resolveWidevineKey(session->initInfo, session->playlist.widevineKeys);
-    const std::vector<uint8_t>& pssh = widevine.pssh;
-    const std::string& keyUri = widevine.uri;
-    traceStream(QStringLiteral("initPssh=%1 tencKid=%2 keyUri=%3 pssh=%4 source=%5")
-                    .arg(session->initInfo.widevinePssh.size())
-                    .arg(session->initInfo.defaultKeyId.size())
-                    .arg(QString::fromStdString(keyUri).left(64))
-                    .arg(pssh.size())
-                    .arg(QString::fromLatin1(widevine.source)));
+      const WidevineKey widevine =
+          resolveWidevineKey(session->initInfo, session->playlist.widevineKeys);
+      const std::vector<uint8_t>& pssh = widevine.pssh;
+      const std::string& keyUri = widevine.uri;
+      traceStream(QStringLiteral("initPssh=%1 tencKid=%2 keyUri=%3 pssh=%4 source=%5")
+                      .arg(session->initInfo.widevinePssh.size())
+                      .arg(session->initInfo.defaultKeyId.size())
+                      .arg(QString::fromStdString(keyUri).left(64))
+                      .arg(pssh.size())
+                      .arg(QString::fromLatin1(widevine.source)));
 
-    if (pssh.empty()) {
-      if (fallbackToPreview(QStringLiteral(
-              "Für diesen Titel liefert Apple keine Widevine-Daten – Vorschau läuft."))) {
+      if (pssh.empty()) {
+        if (fallbackToPreview(QStringLiteral(
+                "Für diesen Titel liefert Apple keine Widevine-Daten – Vorschau läuft."))) {
+          return;
+        }
+        QMetaObject::invokeMethod(this, [this] {
+          setState(PlaybackState::Stopped);
+          emit errorOccurred(QStringLiteral("Für diesen Titel liefert Apple keine Widevine-Daten."));
+        }, Qt::QueuedConnection);
         return;
       }
-      QMetaObject::invokeMethod(this, [this] {
-        setState(PlaybackState::Stopped);
-        emit errorOccurred(QStringLiteral("Für diesen Titel liefert Apple keine Widevine-Daten."));
-      }, Qt::QueuedConnection);
-      return;
-    }
 
-    std::vector<uint8_t> challenge;
-    std::string cdmErr;
-    if (!cdm_->createLicenseRequest(pssh, &session->cdmSessionId, &challenge, &cdmErr)) {
-      QMetaObject::invokeMethod(this, [this, cdmErr] {
-        setState(PlaybackState::Stopped);
-        emit errorOccurred(QString::fromStdString(cdmErr));
-      }, Qt::QueuedConnection);
-      return;
-    }
+      std::vector<uint8_t> challenge;
+      std::string cdmErr;
+      if (!cdm_->createLicenseRequest(pssh, &session->cdmSessionId, &challenge, &cdmErr)) {
+        QMetaObject::invokeMethod(this, [this, cdmErr] {
+          setState(PlaybackState::Stopped);
+          emit errorOccurred(QString::fromStdString(cdmErr));
+        }, Qt::QueuedConnection);
+        return;
+      }
 
-    QJsonObject licReq;
-    licReq[QStringLiteral("challenge")] = QString::fromLatin1(
-        QByteArray(reinterpret_cast<const char*>(challenge.data()),
-                   static_cast<qsizetype>(challenge.size()))
-            .toBase64());
-    licReq[QStringLiteral("uri")] = QString::fromStdString(keyUri);
-    licReq[QStringLiteral("key-system")] = QStringLiteral("com.widevine.alpha");
-    licReq[QStringLiteral("adamId")] = resolvedSongId;
-    licReq[QStringLiteral("isLibrary")] = isLibraryItem;
-    licReq[QStringLiteral("user-initiated")] = true;
+      QJsonObject licReq;
+      licReq[QStringLiteral("challenge")] = QString::fromLatin1(
+          QByteArray(reinterpret_cast<const char*>(challenge.data()),
+                     static_cast<qsizetype>(challenge.size()))
+              .toBase64());
+      if (!keyUri.empty()) {
+        licReq[QStringLiteral("uri")] = QString::fromStdString(keyUri);
+      }
+      licReq[QStringLiteral("key-system")] = QStringLiteral("com.widevine.alpha");
+      licReq[QStringLiteral("adamId")] = resolvedSongId;
+      licReq[QStringLiteral("isLibrary")] = isLibraryItem;
+      licReq[QStringLiteral("user-initiated")] = true;
 
-    auto licHeaders = headers;
-    licHeaders.emplace_back("X-Apple-Renewal", "true");
-    const HttpResponse licResp = HttpClient::postJson(
-        licenseUrl.toStdString(),
-        QJsonDocument(licReq).toJson(QJsonDocument::Compact).toStdString(), licHeaders, &cancel);
-    if (aborted()) return;
+      auto licHeaders = headers;
+      licHeaders.emplace_back("X-Apple-Renewal", "true");
+      const HttpResponse licResp = HttpClient::postJson(
+          licenseUrl.toStdString(),
+          QJsonDocument(licReq).toJson(QJsonDocument::Compact).toStdString(), licHeaders, &cancel);
+      if (aborted()) return;
 
-    const QJsonObject licJson =
-        QJsonDocument::fromJson(QByteArray::fromStdString(licResp.text())).object();
-    const QString licB64 = licJson.value(QStringLiteral("license")).toString();
-    traceStream(QStringLiteral("license http=%1 bytes=%2 fields=%3")
-                    .arg(licResp.statusCode)
-                    .arg(licB64.size())
-                    .arg(QStringList(licJson.keys()).join(QLatin1Char(','))));
-    if (!licResp.ok() || licB64.isEmpty()) {
-      QMetaObject::invokeMethod(this, [this, licResp] {
-        setState(PlaybackState::Stopped);
-        emit errorOccurred(QStringLiteral("Widevine-Lizenz abgelehnt (HTTP %1).")
-                               .arg(licResp.statusCode));
-      }, Qt::QueuedConnection);
-      return;
-    }
+      const QJsonObject licJson =
+          QJsonDocument::fromJson(QByteArray::fromStdString(licResp.text())).object();
+      const QString licB64 = licJson.value(QStringLiteral("license")).toString();
+      traceStream(QStringLiteral("license http=%1 bytes=%2 fields=%3")
+                      .arg(licResp.statusCode)
+                      .arg(licB64.size())
+                      .arg(QStringList(licJson.keys()).join(QLatin1Char(','))));
+      if (!licResp.ok() || licB64.isEmpty()) {
+        QMetaObject::invokeMethod(this, [this, licResp] {
+          setState(PlaybackState::Stopped);
+          emit errorOccurred(QStringLiteral("Widevine-Lizenz abgelehnt (HTTP %1).")
+                                 .arg(licResp.statusCode));
+        }, Qt::QueuedConnection);
+        return;
+      }
 
-    const QByteArray licBytes = QByteArray::fromBase64(licB64.toLatin1());
-    const std::vector<uint8_t> licVec(
-        reinterpret_cast<const uint8_t*>(licBytes.constData()),
-        reinterpret_cast<const uint8_t*>(licBytes.constData()) + licBytes.size());
-    if (!cdm_->updateSession(session->cdmSessionId, licVec, &cdmErr)) {
-      QMetaObject::invokeMethod(this, [this, cdmErr] {
-        setState(PlaybackState::Stopped);
-        emit errorOccurred(QString::fromStdString(cdmErr));
-      }, Qt::QueuedConnection);
-      return;
+      const QByteArray licBytes = QByteArray::fromBase64(licB64.toLatin1());
+      const std::vector<uint8_t> licVec(
+          reinterpret_cast<const uint8_t*>(licBytes.constData()),
+          reinterpret_cast<const uint8_t*>(licBytes.constData()) + licBytes.size());
+      if (!cdm_->updateSession(session->cdmSessionId, licVec, &cdmErr)) {
+        QMetaObject::invokeMethod(this, [this, cdmErr] {
+          setState(PlaybackState::Stopped);
+          emit errorOccurred(QString::fromStdString(cdmErr));
+        }, Qt::QueuedConnection);
+        return;
+      }
     }
 
     // Build segment timeline index & pre-allocate cache slots

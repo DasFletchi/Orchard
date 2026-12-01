@@ -153,6 +153,8 @@ HlsMediaPlaylist HlsPlaylist::parseMediaPlaylist(const std::string& m3u8Text,
   std::istringstream ss(m3u8Text);
   std::string line;
 
+  out.widevineKeys = parseWidevineKeys(m3u8Text);
+
   double pendingDur = 0.0;
   bool pendingRange = false;
   uint64_t pendingOffset = 0;
@@ -173,9 +175,6 @@ HlsMediaPlaylist HlsPlaylist::parseMediaPlaylist(const std::string& m3u8Text,
       if (!br.empty()) {
         out.initHasByteRange = parseByteRange(br, lastInitEnd, &out.initByteOffset, &out.initByteLength);
       }
-    } else if (line.rfind("#EXT-X-KEY:", 0) == 0 ||
-               line.rfind("#EXT-X-SESSION-KEY:", 0) == 0) {
-      appendWidevineKey(line, &out.widevineKeys);
     } else if (line.rfind("#EXTINF:", 0) == 0) {
       const size_t comma = line.find(',');
       const std::string num =
