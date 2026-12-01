@@ -7,8 +7,8 @@ export QML_IMPORT_PATH="$HERE/usr/qml"
 export QTWEBENGINE_RESOURCES_PATH="$HERE/usr/resources"
 export QTWEBENGINE_LOCALES_PATH="$HERE/usr/translations/qtwebengine_locales"
 export QTWEBENGINEPROCESS_PATH="$HERE/usr/libexec/QtWebEngineProcess"
-# Lets a mounted AppImage serve its own icon/desktop files, so panels that read
-# XDG data dirs find the current icon even without an integration step.
+# Expose the bundled desktop/icon data to the app's own child processes. Panels
+# run outside this environment and still use the integrated desktop entry.
 export XDG_DATA_DIRS="$HERE/usr/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
 
 # Qt is bundled; GStreamer, cURL, SQLite and the X11/GL/font stack come from the host.

@@ -289,7 +289,6 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     const QJsonObject songObj = songList.at(0).toObject();
     const QString resolvedSongId = songObj.value(QStringLiteral("songId")).toString(songId);
     QString playlistUrl = songObj.value(QStringLiteral("hls-playlist-url")).toString();
-    const QString certUrl = songObj.value(QStringLiteral("widevine-cert-url")).toString();
     const QString licenseUrl = songObj.value(QStringLiteral("hls-key-server-url")).toString();
 
     if (playlistUrl.isEmpty()) {
@@ -392,28 +391,10 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         return;
       }
 
-      // Acquire Widevine service certificate + content license
-      if (!certUrl.isEmpty()) {
-        const std::string datedCertUrl =
-            certUrl.toStdString() + "?t=" +
-            std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
-                               std::chrono::system_clock::now().time_since_epoch())
-                               .count());
-        const HttpResponse certResp = HttpClient::get(datedCertUrl, {}, &cancel);
-        if (aborted()) return;
-        if (certResp.ok() && !certResp.body.empty()) {
-          std::string certErr;
-          if (!cdm_->setServerCertificate(certResp.body, &certErr)) {
-            traceStream(QStringLiteral("widevine certificate rejected: %1")
-                            .arg(QString::fromStdString(certErr)));
-          }
-        } else {
-          traceStream(QStringLiteral("widevine certificate http=%1 bytes=%2")
-                          .arg(certResp.statusCode)
-                          .arg(certResp.body.size()));
-        }
-      }
-
+      // No service certificate: the direct Apple Music clients that license
+      // playback successfully open a plain CDM session, and SetServerCertificate
+      // is the one protocol step they do not perform. Apple's license endpoint
+      // decides on the challenge it receives, not on this local step.
       const WidevineKey widevine =
           resolveWidevineKey(session->initInfo, session->playlist.widevineKeys);
       const std::vector<uint8_t>& pssh = widevine.pssh;
@@ -460,7 +441,10 @@ void AudioPlayer::playAppleTrack(const QString& songId,
           licenseUrl.toStdString(),
           widevineLicenseBody(challenge, licenseUri, resolvedSongId.toStdString(), isLibraryItem),
           headers, &cancel);
-      if (aborted()) return;
+      if (aborted()) {
+        cdm_->closeSession(session->cdmSessionId);
+        return;
+      }
 
       const QJsonObject licJson =
           QJsonDocument::fromJson(QByteArray::fromStdString(licResp.text())).object();
@@ -485,6 +469,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         if (licErrorCode == 0 && licMessage.isEmpty() && !bodySnippet.isEmpty()) {
           reason += QStringLiteral(" – %1").arg(bodySnippet);
         }
+        cdm_->closeSession(session->cdmSessionId);
         // A refused license must not leave the user with silence: play the
         // preview and keep the reason visible.
         if (fallbackToPreview(reason)) return;
@@ -500,6 +485,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
           reinterpret_cast<const uint8_t*>(licBytes.constData()),
           reinterpret_cast<const uint8_t*>(licBytes.constData()) + licBytes.size());
       if (!cdm_->updateSession(session->cdmSessionId, licVec, &cdmErr)) {
+        cdm_->closeSession(session->cdmSessionId);
         if (fallbackToPreview(QString::fromStdString(cdmErr))) return;
         QMetaObject::invokeMethod(this, [this, cdmErr] {
           setState(PlaybackState::Stopped);
