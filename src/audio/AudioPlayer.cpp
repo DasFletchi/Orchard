@@ -95,11 +95,10 @@ std::string firstKeyUri(const std::vector<HlsKeyInfo>& keys) {
 WidevineKey resolveWidevineKey(const Mp4InitInfo& init, const std::vector<HlsKeyInfo>& keys) {
   WidevineKey out;
   out.uri = firstKeyUri(keys);
-  if (!init.widevinePssh.empty()) {
-    out.pssh = init.widevinePssh;
-    out.source = "init";
-    return out;
-  }
+  // The web player builds its license challenge from the playlist's Widevine
+  // key URI and names that same payload in `uri`. Preferring the init `pssh`
+  // would let challenge and `uri` describe different assets, which Apple
+  // answers with HTTP 400.
   for (const auto& key : keys) {
     if (!key.psshBox.empty()) {
       out.pssh = key.psshBox;
@@ -107,6 +106,11 @@ WidevineKey resolveWidevineKey(const Mp4InitInfo& init, const std::vector<HlsKey
       out.source = "playlist";
       return out;
     }
+  }
+  if (!init.widevinePssh.empty()) {
+    out.pssh = init.widevinePssh;
+    out.source = "init";
+    return out;
   }
   out.pssh = HlsPlaylist::psshFromKeyId(init.defaultKeyId);
   if (!out.pssh.empty()) out.source = "tenc-kid";
@@ -442,38 +446,57 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         return;
       }
 
+      // Apple identifies the asset in the `uri` field as
+      // `data:;base64,<base64 of the key URI payload>`, not by passing the HLS
+      // key URI through. A `data:text/plain;base64,…` or `skd://…` URI in that
+      // field makes the license endpoint answer HTTP 400.
+      const QByteArray psshB64 = QByteArray(reinterpret_cast<const char*>(pssh.data()),
+                                            static_cast<qsizetype>(pssh.size()))
+                                     .toBase64();
+      QString uriPayload = QString::fromStdString(HlsPlaylist::keyUriPayload(keyUri));
+      if (uriPayload.isEmpty()) {
+        // No usable key URI: fall back to the PSSH the CDM got its challenge from.
+        uriPayload = QString::fromLatin1(psshB64);
+      }
+
       QJsonObject licReq;
       licReq[QStringLiteral("challenge")] = QString::fromLatin1(
           QByteArray(reinterpret_cast<const char*>(challenge.data()),
                      static_cast<qsizetype>(challenge.size()))
               .toBase64());
-      if (!keyUri.empty()) {
-        licReq[QStringLiteral("uri")] = QString::fromStdString(keyUri);
-      }
       licReq[QStringLiteral("key-system")] = QStringLiteral("com.widevine.alpha");
+      licReq[QStringLiteral("uri")] = QStringLiteral("data:;base64,") + uriPayload;
       licReq[QStringLiteral("adamId")] = resolvedSongId;
       licReq[QStringLiteral("isLibrary")] = isLibraryItem;
       licReq[QStringLiteral("user-initiated")] = true;
 
-      auto licHeaders = headers;
-      licHeaders.emplace_back("X-Apple-Renewal", "true");
+      // No X-Apple-Renewal here: the web player only sends it when renewing a
+      // running license, and Apple rejects a fresh request that carries it.
       const HttpResponse licResp = HttpClient::postJson(
           licenseUrl.toStdString(),
-          QJsonDocument(licReq).toJson(QJsonDocument::Compact).toStdString(), licHeaders, &cancel);
+          QJsonDocument(licReq).toJson(QJsonDocument::Compact).toStdString(), headers, &cancel);
       if (aborted()) return;
 
       const QJsonObject licJson =
           QJsonDocument::fromJson(QByteArray::fromStdString(licResp.text())).object();
       const QString licB64 = licJson.value(QStringLiteral("license")).toString();
-      traceStream(QStringLiteral("license http=%1 bytes=%2 fields=%3")
+      const int licErrorCode = licJson.value(QStringLiteral("errorCode")).toInt();
+      const QString licMessage = licJson.value(QStringLiteral("message")).toString();
+      traceStream(QStringLiteral("license http=%1 bytes=%2 fields=%3 error=%4 body=%5")
                       .arg(licResp.statusCode)
                       .arg(licB64.size())
-                      .arg(QStringList(licJson.keys()).join(QLatin1Char(','))));
+                      .arg(QStringList(licJson.keys()).join(QLatin1Char(',')))
+                      .arg(licErrorCode)
+                      .arg(QString::fromStdString(licResp.text()).left(200)));
       if (!licResp.ok() || licB64.isEmpty()) {
-        QMetaObject::invokeMethod(this, [this, licResp] {
+        QMetaObject::invokeMethod(this, [this, licResp, licErrorCode, licMessage] {
+          QString reason = QStringLiteral("Widevine-Lizenz abgelehnt (HTTP %1")
+                               .arg(licResp.statusCode);
+          if (licErrorCode != 0) reason += QStringLiteral(", Code %1").arg(licErrorCode);
+          if (!licMessage.isEmpty()) reason += QStringLiteral(": %1").arg(licMessage);
+          reason += QLatin1Char(')');
           setState(PlaybackState::Stopped);
-          emit errorOccurred(QStringLiteral("Widevine-Lizenz abgelehnt (HTTP %1).")
-                                 .arg(licResp.statusCode));
+          emit errorOccurred(reason);
         }, Qt::QueuedConnection);
         return;
       }

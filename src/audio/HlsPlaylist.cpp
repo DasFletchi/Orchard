@@ -212,6 +212,13 @@ std::vector<HlsKeyInfo> HlsPlaylist::parseWidevineKeys(const std::string& m3u8Te
   return keys;
 }
 
+std::string HlsPlaylist::keyUriPayload(const std::string& uri) {
+  const size_t b64Pos = uri.find("base64,");
+  if (b64Pos != std::string::npos) return uri.substr(b64Pos + 7);
+  if (uri.rfind("skd://", 0) == 0) return uri.substr(6);
+  return {};
+}
+
 std::vector<uint8_t> HlsPlaylist::psshFromKeyId(const std::vector<uint8_t>& keyId) {
   if (keyId.size() != 16) return {};
   // Some packagers leave `tenc` at the all-zero KID for clear content; a PSSH

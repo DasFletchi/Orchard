@@ -54,6 +54,11 @@ class HlsPlaylist {
   /// Lets playback start when the stream carries the key only in `tenc`.
   static std::vector<uint8_t> psshFromKeyId(const std::vector<uint8_t>& keyId);
 
+  /// Base64 payload Apple expects in the `uri` of a license request. The
+  /// playlist names its key as `data:…;base64,<payload>` or `skd://<payload>`;
+  /// the web player sends that payload itself, prefixed with `data:;base64,`.
+  static std::string keyUriPayload(const std::string& uri);
+
   static std::string resolveUrl(const std::string& baseUrl, const std::string& ref);
 };
 
