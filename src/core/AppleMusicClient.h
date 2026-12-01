@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QObject>
 #include <QString>
 #include <QVector>
@@ -42,6 +43,17 @@ struct CollectionItem {
   QVector<TrackItem> tracks;
 };
 
+/// An endless Apple Music station: the personalized mixes under "For You" and
+/// the user's own station. `format: tracks` stations feed a rolling track list;
+/// live radio stations (`isLive`) are filtered out because they are streams.
+struct StationItem {
+  QString id;
+  QString title;
+  QString artworkUrl;
+  QString bgColorHex;
+  bool isLive = false;
+};
+
 struct SearchResults {
   QVector<TrackItem> tracks;
   QVector<CollectionItem> albums;
@@ -72,6 +84,17 @@ class AppleMusicClient final : public QObject {
   void searchCatalog(const QString& term);
   void fetchLyrics(const QString& catalogTrackId);
 
+  /// Loads the personalized stations (recommendation mixes + the user's own).
+  void fetchStations();
+
+  /// Pulls the next songs of a station. Apple's endpoint answers a rolling feed,
+  /// so this is called again whenever the queue runs low.
+  void fetchStationNextTracks(const QString& stationId);
+
+  /// Extracts station resources from a recommendations body or a station list.
+  /// Public so the JSON contract is testable without a network round trip.
+  static QVector<StationItem> parseStations(const QByteArray& body);
+
  signals:
   void discoverChartsLoaded(const QVector<orchard::CollectionItem>& albums,
                             const QVector<orchard::CollectionItem>& playlists,
@@ -86,12 +109,21 @@ class AppleMusicClient final : public QObject {
   void lyricsLoaded(const QString& trackId,
                     const QVector<orchard::LyricLine>& lines,
                     bool isSynced);
+  void stationsLoaded(const QVector<orchard::StationItem>& stations);
+  void stationTracksLoaded(const QString& stationId, const QVector<orchard::TrackItem>& tracks);
+  void stationTracksFailed(const QString& stationId);
   void sessionInvalidated();
   void requestFailed(const QString& message);
 
  private:
   using JsonCallback = std::function<void(const QByteArray& body, long statusCode)>;
   void asyncGet(const QString& path, const QString& cacheKey, JsonCallback cb);
+  void asyncPost(const QString& path, const QByteArray& body, JsonCallback cb);
+  void asyncRequest(const char* method,
+                    const QString& path,
+                    const QString& cacheKey,
+                    const QByteArray& body,
+                    JsonCallback cb);
 
   TokenStore* tokens_;
   LocalCache* cache_;

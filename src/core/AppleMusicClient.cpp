@@ -9,6 +9,8 @@
 #include <QPointer>
 #include <QUrl>
 
+#include <atomic>
+#include <memory>
 #include <thread>
 
 #include "HttpClient.h"
@@ -132,7 +134,56 @@ CollectionItem parseCollection(const QJsonObject& obj, int artSize = 480) {
   return c;
 }
 
+StationItem parseStation(const QJsonObject& obj) {
+  StationItem s;
+  s.id = obj.value(QStringLiteral("id")).toString();
+  const QJsonObject attr = obj.value(QStringLiteral("attributes")).toObject();
+  s.title = attr.value(QStringLiteral("name")).toString();
+  s.isLive = attr.value(QStringLiteral("isLive")).toBool();
+  const QJsonObject art = attr.value(QStringLiteral("artwork")).toObject();
+  s.artworkUrl = formatArtwork(art, 480);
+  s.bgColorHex = formatBgColor(art);
+  return s;
+}
+
 }  // namespace
+
+QVector<StationItem> AppleMusicClient::parseStations(const QByteArray& body) {
+  QVector<StationItem> out;
+  const QJsonArray data =
+      QJsonDocument::fromJson(body).object().value(QStringLiteral("data")).toArray();
+
+  auto add = [&out](const QJsonObject& obj) {
+    if (obj.value(QStringLiteral("type")).toString() != QStringLiteral("stations")) return;
+    StationItem s = parseStation(obj);
+    // Live radio is a single DRM stream without a track feed, and blank rows
+    // only produce dead tiles.
+    if (s.id.isEmpty() || s.title.isEmpty() || s.isLive) return;
+    for (const auto& existing : out) {
+      if (existing.id == s.id) return;
+    }
+    out.push_back(std::move(s));
+  };
+
+  for (const auto& v : data) {
+    const QJsonObject obj = v.toObject();
+    if (obj.value(QStringLiteral("type")).toString() == QStringLiteral("stations")) {
+      add(obj);
+      continue;
+    }
+    // A personal recommendation wraps its mixes in `relationships.contents`.
+    const QJsonArray contents = obj.value(QStringLiteral("relationships"))
+                                    .toObject()
+                                    .value(QStringLiteral("contents"))
+                                    .toObject()
+                                    .value(QStringLiteral("data"))
+                                    .toArray();
+    for (const auto& c : contents) {
+      add(c.toObject());
+    }
+  }
+  return out;
+}
 
 AppleMusicClient::AppleMusicClient(TokenStore* tokens, LocalCache* cache, QObject* parent)
     : QObject(parent), tokens_(tokens), cache_(cache) {}
@@ -140,6 +191,18 @@ AppleMusicClient::AppleMusicClient(TokenStore* tokens, LocalCache* cache, QObjec
 void AppleMusicClient::setSessionEpoch(quint64 epoch) { sessionEpoch_ = epoch; }
 
 void AppleMusicClient::asyncGet(const QString& path, const QString& cacheKey, JsonCallback cb) {
+  asyncRequest("GET", path, cacheKey, {}, std::move(cb));
+}
+
+void AppleMusicClient::asyncPost(const QString& path, const QByteArray& body, JsonCallback cb) {
+  asyncRequest("POST", path, {}, body, std::move(cb));
+}
+
+void AppleMusicClient::asyncRequest(const char* method,
+                                    const QString& path,
+                                    const QString& cacheKey,
+                                    const QByteArray& body,
+                                    JsonCallback cb) {
   const quint64 epoch = sessionEpoch_;
   if (!cacheKey.isEmpty() && cache_) {
     if (const auto cached = cache_->get(cacheKey)) {
@@ -152,8 +215,10 @@ void AppleMusicClient::asyncGet(const QString& path, const QString& cacheKey, Js
   if (devTok.isEmpty()) return;
 
   const std::string url = "https://amp-api.music.apple.com" + path.toStdString();
+  const std::string verb(method);
+  const std::string payload(body.constData(), static_cast<size_t>(body.size()));
   QPointer<AppleMusicClient> self(this);
-  std::thread([self, url, cacheKey, devTok, userTok, epoch, cb = std::move(cb)]() {
+  std::thread([self, url, cacheKey, devTok, userTok, epoch, verb, payload, cb = std::move(cb)]() {
     HttpClient::HeaderList headers = {
         {"Authorization", "Bearer " + devTok.toStdString()},
         {"Origin", "https://music.apple.com"},
@@ -163,8 +228,14 @@ void AppleMusicClient::asyncGet(const QString& path, const QString& cacheKey, Js
     if (!userTok.isEmpty()) {
       headers.emplace_back("Music-User-Token", userTok.toStdString());
     }
+    if (verb == "POST") {
+      headers.emplace_back("Content-Type", "application/json");
+    }
 
-    const HttpResponse resp = HttpClient::get(url, headers);
+    const HttpResponse resp = verb == "POST"
+                                  ? HttpClient::postJson(url, payload.empty() ? "{}" : payload,
+                                                         headers)
+                                  : HttpClient::get(url, headers);
     const QByteArray bodyBytes(reinterpret_cast<const char*>(resp.body.data()),
                                static_cast<qsizetype>(resp.body.size()));
     const long status = resp.statusCode;
@@ -353,6 +424,67 @@ void AppleMusicClient::searchCatalog(const QString& term) {
     }
     emit searchResultsLoaded(clean, out);
   });
+}
+
+void AppleMusicClient::fetchStations() {
+  if (!tokens_->isSignedIn()) {
+    emit stationsLoaded(QVector<StationItem>{});
+    return;
+  }
+
+  // Two sources: the personal mixes of the recommendation feed and the user's
+  // own station. Emit once, after both answered, so the shelf never flickers.
+  auto merged = std::make_shared<QVector<StationItem>>();
+  auto pending = std::make_shared<int>(2);
+  auto merge = [this, merged, pending](const QVector<StationItem>& list) {
+    for (const auto& s : list) {
+      bool duplicate = false;
+      for (const auto& existing : *merged) {
+        if (existing.id == s.id) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (!duplicate) merged->push_back(s);
+    }
+    if (--*pending == 0) emit stationsLoaded(*merged);
+  };
+
+  // Deliberately uncached: the mixes change with listening history, and a
+  // stale shelf is worse than a second of empty space.
+  const QString sf = tokens_->storefront();
+  asyncGet(QStringLiteral("/v1/me/recommendations?limit=10"), {},
+           [merge](const QByteArray& body, long status) {
+             merge(status >= 200 && status < 300 ? AppleMusicClient::parseStations(body)
+                                                 : QVector<StationItem>{});
+           });
+
+  asyncGet(QStringLiteral("/v1/catalog/%1/stations?filter[identity]=personal").arg(sf), {},
+           [merge](const QByteArray& body, long status) {
+             merge(status >= 200 && status < 300 ? AppleMusicClient::parseStations(body)
+                                                 : QVector<StationItem>{});
+           });
+}
+
+void AppleMusicClient::fetchStationNextTracks(const QString& stationId) {
+  if (!tokens_->isSignedIn() || stationId.isEmpty()) {
+    emit stationTracksFailed(stationId);
+    return;
+  }
+  // Undocumented but stable: the feed answers POST (a GET returns 405).
+  asyncPost(QStringLiteral("/v1/me/stations/next-tracks/") + stationId, QByteArrayLiteral("{}"),
+            [this, stationId](const QByteArray& body, long status) {
+              if (status < 200 || status >= 300) {
+                emit stationTracksFailed(stationId);
+                return;
+              }
+              QVector<TrackItem> tracks;
+              for (const auto& v :
+                   QJsonDocument::fromJson(body).object().value(QStringLiteral("data")).toArray()) {
+                tracks.push_back(parseTrack(v.toObject()));
+              }
+              emit stationTracksLoaded(stationId, tracks);
+            });
 }
 
 void AppleMusicClient::fetchLyrics(const QString& catalogTrackId) {

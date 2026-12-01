@@ -45,6 +45,21 @@ QVariantMap trackToMap(const TrackItem& t) {
   };
 }
 
+QVariantMap stationToMap(const StationItem& s) {
+  return {
+      {QStringLiteral("id"), s.id},
+      {QStringLiteral("catalogId"), s.id},
+      {QStringLiteral("isStation"), true},
+      {QStringLiteral("isPlaylist"), false},
+      {QStringLiteral("isLibrary"), false},
+      {QStringLiteral("title"), s.title},
+      {QStringLiteral("subtitle"), QStringLiteral("Sender")},
+      {QStringLiteral("artworkUrl"), s.artworkUrl},
+      {QStringLiteral("bgColor"), s.bgColorHex},
+      {QStringLiteral("tracks"), QVariantList{}},
+  };
+}
+
 QVariantMap collectionToMap(const CollectionItem& c) {
   QVariantList trackList;
   trackList.reserve(c.tracks.size());
@@ -153,6 +168,53 @@ AppController::AppController(QObject* parent)
             chartTracks_ = toVariantList(topTracks, [](const auto& t) { return trackToMap(t); });
             emit catalogChanged();
           });
+
+  connect(api_, &AppleMusicClient::stationsLoaded, this,
+          [this](const QVector<StationItem>& stations) {
+            stations_ = toVariantList(stations, [](const auto& s) { return stationToMap(s); });
+            emit stationsChanged();
+          });
+
+  connect(api_, &AppleMusicClient::stationTracksLoaded, this,
+          [this](const QString& stationId, const QVector<TrackItem>& tracks) {
+            if (!stationMode_ || stationId != activeStationId_) return;
+            stationFetching_ = false;
+
+            QSet<QString> seen;
+            for (const auto& queued : queue_) {
+              seen.insert(queued.toMap().value(QStringLiteral("catalogId")).toString());
+            }
+            int added = 0;
+            for (const auto& t : tracks) {
+              // The feed is rolling but may repeat a song within a session.
+              if (t.catalogId.isEmpty() || seen.contains(t.catalogId)) continue;
+              seen.insert(t.catalogId);
+              queue_.push_back(trackToMap(t));
+              ++added;
+            }
+            if (added > 0) emit queueChanged();
+
+            if (!stationWaitForTracks_) return;
+            stationWaitForTracks_ = false;
+            if (queue_.isEmpty()) {
+              stationMode_ = false;
+              showStatus(QStringLiteral("Dieser Sender liefert gerade keine Titel."));
+            } else {
+              startQueueIndex(std::max(0, queueIndex_ + 1));
+            }
+          });
+
+  connect(api_, &AppleMusicClient::stationTracksFailed, this, [this](const QString& stationId) {
+    if (stationId != activeStationId_) return;
+    stationFetching_ = false;
+    stationWaitForTracks_ = false;
+    if (queue_.isEmpty()) {
+      stationMode_ = false;
+      showStatus(QStringLiteral("Sender konnte nicht geladen werden."));
+    } else {
+      showStatus(QStringLiteral("Sender liefert gerade keine weiteren Titel."));
+    }
+  });
 
   connect(api_, &AppleMusicClient::libraryRecentlyAddedLoaded, this,
           [this](const QVector<CollectionItem>& items) {
@@ -294,6 +356,12 @@ AppController::AppController(QObject* parent)
       startQueueIndex(queueIndex_);
       return;
     }
+    if (stationMode_ && queueIndex_ + 1 >= queue_.size()) {
+      // Keep the slot open until the rolling feed delivers the next songs.
+      stationWaitForTracks_ = true;
+      requestStationTracks();
+      return;
+    }
     nextTrack();
   });
 
@@ -423,6 +491,12 @@ void AppController::clearAccountState() {
   libraryAlbums_.clear();
   librarySongs_.clear();
   libraryPlaylists_.clear();
+  stations_.clear();
+  stationMode_ = false;
+  stationFetching_ = false;
+  stationWaitForTracks_ = false;
+  activeStationId_.clear();
+  emit stationsChanged();
   emit libraryChanged();
 
   searchQuery_.clear();
@@ -496,6 +570,42 @@ void AppController::loadDiscover() {
   });
 
   api_->fetchDiscoverCharts();
+  loadStations();
+}
+
+void AppController::loadStations() {
+  if (!tokens_->isSignedIn()) {
+    if (!stations_.isEmpty()) {
+      stations_.clear();
+      emit stationsChanged();
+    }
+    return;
+  }
+  api_->fetchStations();
+}
+
+void AppController::playStation(const QVariantMap& station) {
+  const QString id = station.value(QStringLiteral("id")).toString();
+  if (id.isEmpty()) return;
+
+  player_->stop();
+  activeStationId_ = id;
+  stationMode_ = true;
+  stationWaitForTracks_ = true;
+  stationFetching_ = false;
+  positionMs_ = 0;
+  queue_.clear();
+  queueIndex_ = -1;
+  emit queueChanged();
+  showStatus(QStringLiteral("Sender „%1“ wird geladen…")
+                 .arg(station.value(QStringLiteral("title")).toString()));
+  requestStationTracks();
+}
+
+void AppController::requestStationTracks() {
+  if (!stationMode_ || stationFetching_ || activeStationId_.isEmpty()) return;
+  stationFetching_ = true;
+  api_->fetchStationNextTracks(activeStationId_);
 }
 
 void AppController::openCollection(const QString& id, bool isPlaylist, bool isLibrary) {
@@ -580,6 +690,11 @@ void AppController::noteLibraryResponse(const QString& key) {
 
 void AppController::playTrackFromList(const QVariantList& tracks, int index) {
   if (tracks.isEmpty() || index < 0 || index >= tracks.size()) return;
+  // Any explicit pick ends the endless station it may have interrupted.
+  stationMode_ = false;
+  stationFetching_ = false;
+  stationWaitForTracks_ = false;
+  activeStationId_.clear();
   queue_ = tracks;
   emit queueChanged();
   startQueueIndex(index);
@@ -587,6 +702,10 @@ void AppController::playTrackFromList(const QVariantList& tracks, int index) {
 
 void AppController::playTrackMap(const QVariantMap& track) {
   if (track.isEmpty()) return;
+  stationMode_ = false;
+  stationFetching_ = false;
+  stationWaitForTracks_ = false;
+  activeStationId_.clear();
   queue_ = {track};
   emit queueChanged();
   startQueueIndex(0);
@@ -680,6 +799,8 @@ void AppController::startQueueIndex(int idx) {
   const QString preview = currentTrack_.value(QStringLiteral("previewUrl")).toString();
 
   player_->playAppleTrack(id, catId, isLib, preview);
+  // While the last buffered song plays, fetch the next slice of the station.
+  if (stationMode_ && queueIndex_ + 1 >= queue_.size()) requestStationTracks();
   api_->fetchLyrics(catId);
   mpris_->notifyTrackChanged();
   syncDiscord();
@@ -720,6 +841,10 @@ void AppController::nextTrack() {
   }
   if (queueIndex_ + 1 < queue_.size()) {
     startQueueIndex(queueIndex_ + 1);
+  } else if (stationMode_) {
+    // Manual "next" on the last buffered song keeps the station alive too.
+    stationWaitForTracks_ = true;
+    requestStationTracks();
   } else if (repeatMode_) {
     startQueueIndex(0);
   } else {

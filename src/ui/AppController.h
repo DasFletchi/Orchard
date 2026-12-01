@@ -31,6 +31,7 @@ class AppController final : public QObject {
   Q_PROPERTY(bool chartsError READ chartsError NOTIFY catalogChanged)
   Q_PROPERTY(QVariantList chartPlaylists READ chartPlaylists NOTIFY catalogChanged)
   Q_PROPERTY(QVariantList chartTracks READ chartTracks NOTIFY catalogChanged)
+  Q_PROPERTY(QVariantList stations READ stations NOTIFY stationsChanged)
   Q_PROPERTY(bool songsLoaded READ songsLoaded NOTIFY libraryChanged)
   Q_PROPERTY(bool libraryLoading READ libraryLoading NOTIFY libraryChanged)
   Q_PROPERTY(bool libraryError READ libraryError NOTIFY libraryChanged)
@@ -86,6 +87,7 @@ class AppController final : public QObject {
   bool chartsError() const { return chartsError_; }
   QVariantList chartPlaylists() const { return chartPlaylists_; }
   QVariantList chartTracks() const { return chartTracks_; }
+  QVariantList stations() const { return stations_; }
   bool songsLoaded() const { return songsLoaded_; }
   bool libraryLoading() const { return libraryLoading_; }
   bool libraryError() const { return libraryError_; }
@@ -143,6 +145,11 @@ class AppController final : public QObject {
   void signOut();
   void refreshAll();
   void loadDiscover();
+  void loadStations();
+
+  /// Starts an endless Apple Music station: its rolling track feed becomes the
+  /// queue and is refilled whenever the last song starts.
+  void playStation(const QVariantMap& station);
 
   void openCollection(const QString& id, bool isPlaylist, bool isLibrary);
   void search(const QString& query);
@@ -168,6 +175,7 @@ class AppController final : public QObject {
  signals:
   void authChanged();
   void catalogChanged();
+  void stationsChanged();
   void libraryChanged();
   void activeCollectionChanged();
   void searchChanged();
@@ -189,6 +197,7 @@ class AppController final : public QObject {
 
  private:
   void startQueueIndex(int idx);
+  void requestStationTracks();
   void noteLibraryResponse(const QString& key);
   void clearAccountState();
   void restartLoadedTrack();
@@ -210,6 +219,11 @@ class AppController final : public QObject {
   quint64 chartsLoadEpoch_ = 0;
   QVariantList chartPlaylists_;
   QVariantList chartTracks_;
+  QVariantList stations_;
+  bool stationMode_ = false;
+  bool stationFetching_ = false;
+  bool stationWaitForTracks_ = false;
+  QString activeStationId_;
   bool songsLoaded_ = false;
   bool libraryLoading_ = false;
   bool libraryError_ = false;

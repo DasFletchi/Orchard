@@ -408,6 +408,7 @@ Window {
                             subheading: "Aktuelle Charts"
                             collections: app.chartAlbums
                             tracks: app.chartTracks
+                            stations: app.stations
                             showAuthBanner: true
                             emptyText: "Keine Charts verfügbar."
                             loading: app.chartsLoading
@@ -416,6 +417,7 @@ Window {
                             onCollectionOpened: (c) => win.openCollectionItem(c)
                             onCollectionPlayNow: (c) => win.openCollectionItem(c)
                             onTrackPlayed: (l, i) => app.playTrackFromList(l, i)
+                            onStationPlayed: (s) => app.playStation(s)
                             onLoginRequested: app.loginWithApple()
                         }
 

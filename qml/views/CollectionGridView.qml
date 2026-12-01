@@ -11,11 +11,13 @@ Flickable {
     property string emptyText: ""
     property var collections: []
     property var tracks: []
+    property var stations: []
     property bool showAuthBanner: false
     property bool loading: false
     property bool loadError: false
 
     signal collectionOpened(var collection)
+    signal stationPlayed(var station)
     signal retryRequested()
     signal collectionPlayNow(var collection)
     signal trackPlayed(var list, int idx)
@@ -126,6 +128,15 @@ Flickable {
                 color: Theme.textMuted
                 font.pixelSize: 13
             }
+        }
+
+        // Endless Apple Music mixes (Favoriten-Mix, Chill-Mix, personal station).
+        CollectionShelf {
+            visible: root.stations.length > 0
+            title: "Für dich"
+            collections: root.stations
+            onCollectionOpened: (s) => root.stationPlayed(s)
+            onCollectionPlayNow: (s) => root.stationPlayed(s)
         }
 
         // Loading skeletons instead of a blank page on first library sync.

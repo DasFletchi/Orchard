@@ -31,10 +31,17 @@ g++ -std=c++20 -O2 -Wall -Wextra -fPIC -I/usr/include/qt6 -I/usr/include/qt6/QtC
   src/core/AppleMusicClient.cpp tests/test_lyrics_cache.cpp -lQt6Core -lcurl -lsqlite3 \
   -o build/test_lyrics_cache
 
+g++ -std=c++20 -O2 -Wall -Wextra -fPIC -I/usr/include/qt6 -I/usr/include/qt6/QtCore -Isrc/core \
+  build/moc_test_AppleMusicClient.cpp build/moc_test_TokenStore.cpp src/core/HttpClient.cpp \
+  src/core/TokenStore.cpp src/core/LocalCache.cpp src/core/LyricsParser.cpp \
+  src/core/AppleMusicClient.cpp tests/test_stations.cpp -lQt6Core -lcurl -lsqlite3 \
+  -o build/test_stations
+
 ./build/test_cdm
 ./build/test_audio_pipeline
 ./build/test_token_api
 ./build/test_lyrics_cache
+./build/test_stations
 
 rm -rf /tmp/orchard-cdm-test-storage ~/.config/orchard-test ~/.cache/orchard-cache-test
 echo "All Orchard tests passed."
