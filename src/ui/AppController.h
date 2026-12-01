@@ -52,6 +52,7 @@ class AppController final : public QObject {
   Q_PROPERTY(QVariantMap currentTrack READ currentTrack NOTIFY currentTrackChanged)
   Q_PROPERTY(bool hasActiveTrack READ hasActiveTrack NOTIFY currentTrackChanged)
   Q_PROPERTY(bool isPlaying READ isPlaying NOTIFY playbackStateChanged)
+  Q_PROPERTY(bool stationMode READ stationMode NOTIFY stationChanged)
   Q_PROPERTY(bool isPaused READ isPaused NOTIFY playbackStateChanged)
   Q_PROPERTY(bool isLoading READ isLoading NOTIFY playbackStateChanged)
   Q_PROPERTY(qint64 positionMs READ positionMs NOTIFY positionChanged)
@@ -108,6 +109,7 @@ class AppController final : public QObject {
   QVariantMap currentTrack() const { return currentTrack_; }
   bool hasActiveTrack() const { return !currentTrack_.isEmpty(); }
   bool isPlaying() const;
+  bool stationMode() const { return stationMode_; }
   bool isPaused() const;
   bool isLoading() const;
   qint64 positionMs() const { return positionMs_; }
@@ -151,6 +153,10 @@ class AppController final : public QObject {
   /// queue and is refilled whenever the last song starts.
   void playStation(const QVariantMap& station);
 
+  /// Starts a tile of the "For You" row: a station runs endlessly, a mix
+  /// playlist is loaded and played as soon as its track list arrives.
+  void playRecommendation(const QVariantMap& item);
+
   void openCollection(const QString& id, bool isPlaylist, bool isLibrary);
   void search(const QString& query);
 
@@ -176,6 +182,7 @@ class AppController final : public QObject {
   void authChanged();
   void catalogChanged();
   void stationsChanged();
+  void stationChanged();
   void libraryChanged();
   void activeCollectionChanged();
   void searchChanged();
@@ -225,6 +232,7 @@ class AppController final : public QObject {
   bool stationFetching_ = false;
   bool stationWaitForTracks_ = false;
   QString activeStationId_;
+  QString pendingPlayCollectionId_;
   bool songsLoaded_ = false;
   bool libraryLoading_ = false;
   bool libraryError_ = false;

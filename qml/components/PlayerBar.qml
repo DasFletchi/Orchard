@@ -140,6 +140,9 @@ Rectangle {
                 onWidthChanged: Qt.callLater(root.updatePlayCenterX)
 
                 IconButton {
+                    // A station is already endless; shuffling would only replay
+                    // the buffered slice, so the mode is disabled while one runs.
+                    enabled: !app.stationMode
                     active: app.shuffleMode
                     iconSize: 14
                     iconPath: "M16 3h5v5 M4 20L21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5"
@@ -170,6 +173,7 @@ Rectangle {
                 }
 
                 IconButton {
+                    enabled: !app.stationMode
                     active: app.repeatMode
                     iconSize: 14
                     iconPath: "M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3"

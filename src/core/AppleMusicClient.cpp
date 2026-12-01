@@ -153,11 +153,14 @@ QVector<StationItem> AppleMusicClient::parseStations(const QByteArray& body) {
       QJsonDocument::fromJson(body).object().value(QStringLiteral("data")).toArray();
 
   auto add = [&out](const QJsonObject& obj) {
-    if (obj.value(QStringLiteral("type")).toString() != QStringLiteral("stations")) return;
+    const QString type = obj.value(QStringLiteral("type")).toString();
+    // "For You" is a mixture of mixes (playlists) and stations.
+    if (type != QStringLiteral("stations") && type != QStringLiteral("playlists")) return;
     StationItem s = parseStation(obj);
     // Live radio is a single DRM stream without a track feed, and blank rows
     // only produce dead tiles.
     if (s.id.isEmpty() || s.title.isEmpty() || s.isLive) return;
+    s.isPlaylist = type == QStringLiteral("playlists");
     for (const auto& existing : out) {
       if (existing.id == s.id) return;
     }
@@ -452,7 +455,8 @@ void AppleMusicClient::fetchStations() {
   // Deliberately uncached: the mixes change with listening history, and a
   // stale shelf is worse than a second of empty space.
   const QString sf = tokens_->storefront();
-  asyncGet(QStringLiteral("/v1/me/recommendations?limit=10"), {},
+  // Apple only attaches the contents relationship when it is asked for.
+  asyncGet(QStringLiteral("/v1/me/recommendations?include[personal-recommendation]=contents"), {},
            [merge](const QByteArray& body, long status) {
              merge(status >= 200 && status < 300 ? AppleMusicClient::parseStations(body)
                                                  : QVector<StationItem>{});

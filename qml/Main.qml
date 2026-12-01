@@ -425,7 +425,7 @@ Window {
                             onCollectionOpened: (c) => win.openCollectionItem(c)
                             onCollectionPlayNow: (c) => win.openCollectionItem(c)
                             onTrackPlayed: (l, i) => app.playTrackFromList(l, i)
-                            onStationPlayed: (s) => app.playStation(s)
+                            onStationPlayed: (s) => app.playRecommendation(s)
                             onLoginRequested: app.loginWithApple()
                         }
 

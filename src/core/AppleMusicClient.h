@@ -43,15 +43,17 @@ struct CollectionItem {
   QVector<TrackItem> tracks;
 };
 
-/// An endless Apple Music station: the personalized mixes under "For You" and
-/// the user's own station. `format: tracks` stations feed a rolling track list;
-/// live radio stations (`isLive`) are filtered out because they are streams.
+/// One tile of Apple's "For You" row: either a personalized mix playlist
+/// (`pl.pm-…`, plays its track list) or a station (`ra.…`, endless rolling
+/// feed). Live radio stations (`isLive`) are filtered out because they are a
+/// single DRM stream without a track feed.
 struct StationItem {
   QString id;
   QString title;
   QString artworkUrl;
   QString bgColorHex;
   bool isLive = false;
+  bool isPlaylist = false;
 };
 
 struct SearchResults {
@@ -91,8 +93,9 @@ class AppleMusicClient final : public QObject {
   /// so this is called again whenever the queue runs low.
   void fetchStationNextTracks(const QString& stationId);
 
-  /// Extracts station resources from a recommendations body or a station list.
-  /// Public so the JSON contract is testable without a network round trip.
+  /// Extracts mixes (playlists) and stations from a recommendations body or a
+  /// station list. Public so the JSON contract is testable without a network
+  /// round trip.
   static QVector<StationItem> parseStations(const QByteArray& body);
 
  signals:

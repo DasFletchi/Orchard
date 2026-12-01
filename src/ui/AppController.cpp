@@ -49,10 +49,11 @@ QVariantMap stationToMap(const StationItem& s) {
   return {
       {QStringLiteral("id"), s.id},
       {QStringLiteral("catalogId"), s.id},
-      {QStringLiteral("isPlaylist"), false},
+      {QStringLiteral("isPlaylist"), s.isPlaylist},
       {QStringLiteral("isLibrary"), false},
       {QStringLiteral("title"), s.title},
-      {QStringLiteral("subtitle"), QStringLiteral("Sender")},
+      {QStringLiteral("subtitle"),
+       s.isPlaylist ? QStringLiteral("Mix") : QStringLiteral("Sender")},
       {QStringLiteral("artworkUrl"), s.artworkUrl},
       {QStringLiteral("bgColor"), s.bgColorHex},
       {QStringLiteral("tracks"), QVariantList{}},
@@ -204,10 +205,13 @@ AppController::AppController(QObject* parent)
             if (!stationWaitForTracks_) return;
             stationWaitForTracks_ = false;
             if (queue_.isEmpty()) {
-              stationMode_ = false;
+              endStation();
               showStatus(QStringLiteral("Dieser Sender liefert gerade keine Titel."));
-            } else {
+            } else if (added > 0) {
               startQueueIndex(std::max(0, queueIndex_ + 1));
+            } else {
+              // Nothing playable in the slice: say so instead of stopping mute.
+              showStatus(QStringLiteral("Der Sender liefert gerade keine weiteren Titel."));
             }
           });
 
@@ -216,7 +220,7 @@ AppController::AppController(QObject* parent)
     stationFetching_ = false;
     stationWaitForTracks_ = false;
     if (queue_.isEmpty()) {
-      stationMode_ = false;
+      endStation();
       showStatus(QStringLiteral("Sender konnte nicht geladen werden."));
     } else {
       showStatus(QStringLiteral("Sender liefert gerade keine weiteren Titel."));
@@ -268,10 +272,21 @@ AppController::AppController(QObject* parent)
             ++collectionLoadEpoch_;
             activeCollection_ = collectionToMap(col);
             emit activeCollectionChanged();
+
+            // A mix from the "For You" row starts playing once its track list
+            // arrives instead of making the user press play again.
+            if (!pendingPlayCollectionId_.isEmpty() && col.id == pendingPlayCollectionId_) {
+              pendingPlayCollectionId_.clear();
+              playCollection(activeCollection_, false);
+            }
           });
 
   connect(api_, &AppleMusicClient::collectionDetailFailed, this, [this](const QString& id) {
     if (activeCollection_.value(QStringLiteral("id")).toString() != id) return;
+    if (pendingPlayCollectionId_ == id) {
+      pendingPlayCollectionId_.clear();
+      showStatus(QStringLiteral("Mix konnte nicht geladen werden."));
+    }
     ++collectionLoadEpoch_;
     // A cached copy was already delivered; keep showing it.
     if (!activeCollection_.value(QStringLiteral("title")).toString().isEmpty()) return;
@@ -602,6 +617,7 @@ void AppController::playStation(const QVariantMap& station) {
   queue_.clear();
   queueIndex_ = -1;
   emit queueChanged();
+  emit stationChanged();
   showStatus(QStringLiteral("Sender „%1“ wird geladen…")
                  .arg(station.value(QStringLiteral("title")).toString()));
   requestStationTracks();
@@ -618,6 +634,19 @@ void AppController::endStation() {
   stationFetching_ = false;
   stationWaitForTracks_ = false;
   activeStationId_.clear();
+  pendingPlayCollectionId_.clear();
+  emit stationChanged();
+}
+
+void AppController::playRecommendation(const QVariantMap& item) {
+  if (item.value(QStringLiteral("isPlaylist")).toBool()) {
+    const QString id = item.value(QStringLiteral("id")).toString();
+    if (id.isEmpty()) return;
+    pendingPlayCollectionId_ = id;
+    openCollection(id, /*isPlaylist=*/true, /*isLibrary=*/false);
+    return;
+  }
+  playStation(item);
 }
 
 void AppController::openCollection(const QString& id, bool isPlaylist, bool isLibrary) {
@@ -641,6 +670,10 @@ void AppController::openCollection(const QString& id, bool isPlaylist, bool isLi
     if (loadEpoch != collectionLoadEpoch_) return;
     if (activeCollection_.value(QStringLiteral("id")).toString() != id) return;
     if (!activeCollection_.value(QStringLiteral("loading")).toBool()) return;
+    if (pendingPlayCollectionId_ == id) {
+      pendingPlayCollectionId_.clear();
+      showStatus(QStringLiteral("Mix konnte nicht geladen werden."));
+    }
     activeCollection_[QStringLiteral("loading")] = false;
     activeCollection_[QStringLiteral("error")] = true;
     emit activeCollectionChanged();
