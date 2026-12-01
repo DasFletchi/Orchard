@@ -201,16 +201,16 @@ void AudioPlayer::playAppleTrack(const QString& songId,
                                  const QString& catalogId,
                                  bool isLibraryItem,
                                  const QString& fallbackPreviewUrl) {
-  if (developerToken_.isEmpty() || musicUserToken_.isEmpty() || !cdmReady_) {
+  // A clear stream needs no CDM at all, so the CDM requirement is only checked
+  // once the init segment says the stream is encrypted.
+  if (developerToken_.isEmpty() || musicUserToken_.isEmpty()) {
     if (!fallbackPreviewUrl.isEmpty()) {
       qualityLabel_ = QStringLiteral("Preview");
       emit qualityChanged(qualityLabel_);
       playDirectUrl(fallbackPreviewUrl);
       return;
     }
-    emit errorOccurred(cdmReady_
-                           ? QStringLiteral("Bitte zuerst mit Apple Music anmelden.")
-                           : QStringLiteral("Widevine CDM (libwidevinecdm.so) nicht gefunden."));
+    emit errorOccurred(QStringLiteral("Bitte zuerst mit Apple Music anmelden."));
     return;
   }
 
@@ -370,14 +370,30 @@ void AudioPlayer::playAppleTrack(const QString& songId,
 
     // Clear streams (Apple serves them for some uploaded/matched library items)
     // need no certificate, no PSSH and no license: the decryptor passes samples
-    // through unchanged, so the pipeline can start right away.
-    const bool needsLicense =
-        session->initInfo.scheme != WidevineCdmHost::Scheme::Unencrypted;
-    traceStream(QStringLiteral("scheme=%1 needsLicense=%2")
+    // through unchanged, so the pipeline can start right away. A stream that
+    // still carries a DRM key tag is treated as encrypted even if `tenc` was
+    // missing, so a parse gap cannot silently feed ciphertext to the decoder.
+    const bool clearStream = session->initInfo.scheme == WidevineCdmHost::Scheme::Unencrypted &&
+                             session->playlist.widevineKeys.empty();
+    const bool needsLicense = !clearStream;
+    traceStream(QStringLiteral("scheme=%1 clear=%2 needsLicense=%3")
                     .arg(static_cast<int>(session->initInfo.scheme))
+                    .arg(clearStream)
                     .arg(needsLicense));
 
     if (needsLicense) {
+      if (!cdmReady_) {
+        if (fallbackToPreview(
+                QStringLiteral("Widevine CDM (libwidevinecdm.so) nicht gefunden – Vorschau läuft."))) {
+          return;
+        }
+        QMetaObject::invokeMethod(this, [this] {
+          setState(PlaybackState::Stopped);
+          emit errorOccurred(QStringLiteral("Widevine CDM (libwidevinecdm.so) nicht gefunden."));
+        }, Qt::QueuedConnection);
+        return;
+      }
+
       // Acquire Widevine service certificate + content license
       if (!certUrl.isEmpty()) {
         const std::string datedCertUrl =
