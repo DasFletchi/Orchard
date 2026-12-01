@@ -270,6 +270,9 @@ void AudioPlayer::playAppleTrack(const QString& songId,
 
     std::string mediaPlaylistUrl = playlistUrl.toStdString();
     std::string m3u8Text = m3u8Resp.text();
+    // Apple ships the Widevine PSSH as `#EXT-X-SESSION-KEY` of the master playlist,
+    // so read the keys before the master gets replaced by the selected variant.
+    const std::vector<HlsKeyInfo> masterKeys = HlsPlaylist::parseWidevineKeys(m3u8Text);
     int variantBandwidth = 0;
     const std::string variantUrl =
         HlsPlaylist::selectBestVariantUrl(m3u8Text, mediaPlaylistUrl, &variantBandwidth);
@@ -282,6 +285,9 @@ void AudioPlayer::playAppleTrack(const QString& songId,
 
     auto session = std::make_shared<TrackSession>();
     session->playlist = HlsPlaylist::parseMediaPlaylist(m3u8Text, mediaPlaylistUrl);
+    for (const auto& key : masterKeys) {
+      session->playlist.widevineKeys.push_back(key);
+    }
     if (session->playlist.segments.empty() || session->playlist.initUrl.empty()) {
       QMetaObject::invokeMethod(this, [this] {
         setState(PlaybackState::Stopped);
@@ -323,17 +329,35 @@ void AudioPlayer::playAppleTrack(const QString& songId,
 
     std::vector<uint8_t> pssh = session->initInfo.widevinePssh;
     std::string keyUri;
-    if (!session->playlist.widevineKeys.empty()) {
-      keyUri = session->playlist.widevineKeys.front().uri;
-      if (pssh.empty()) {
-        pssh = session->playlist.widevineKeys.front().psshBox;
+    for (const auto& key : session->playlist.widevineKeys) {
+      if (keyUri.empty()) keyUri = key.uri;
+      if (pssh.empty() && !key.psshBox.empty()) {
+        pssh = key.psshBox;
+        keyUri = key.uri;
       }
     }
 
+    if (pssh.empty() && session->initInfo.defaultKeyId.size() == 16) {
+      // No `pssh` box and no playlist key: the KID in `tenc` is enough for a
+      // Widevine license request, which is how MusicKit handles such streams.
+      pssh = HlsPlaylist::psshFromKeyId(session->initInfo.defaultKeyId);
+    }
+
     if (pssh.empty()) {
+      if (!fallbackPreviewUrl.isEmpty()) {
+        QMetaObject::invokeMethod(this, [this, fallbackPreviewUrl] {
+          qualityLabel_ = QStringLiteral("Preview");
+          emit qualityChanged(qualityLabel_);
+          emit errorOccurred(
+              QStringLiteral("Für diesen Titel liefert Apple keinen Widevine-Stream – Vorschau läuft."));
+          playDirectUrl(fallbackPreviewUrl);
+        }, Qt::QueuedConnection);
+        return;
+      }
       QMetaObject::invokeMethod(this, [this] {
         setState(PlaybackState::Stopped);
-        emit errorOccurred(QStringLiteral("Keine Widevine PSSH-Daten im Stream gefunden."));
+        emit errorOccurred(QStringLiteral(
+            "Dieser Titel ist nicht als Widevine-Stream verfügbar (Apple liefert nur FairPlay)."));
       }, Qt::QueuedConnection);
       return;
     }

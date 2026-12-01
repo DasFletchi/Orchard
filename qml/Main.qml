@@ -205,6 +205,7 @@ Window {
                     onNavSelected: (navId) => win.navigateTo(navId)
                     onPlaylistOpened: (col) => win.openCollectionItem(col)
                     onSettingsClicked: win.settingsOpen = true
+                    onLoginClicked: app.loginWithApple()
                 }
 
                 // Center Column: Header Bar + Optional Tiny Top Strip + Active Page
@@ -644,6 +645,7 @@ Window {
                 z: 15
 
                 Image {
+                    id: vinylDisc
                     anchors.fill: parent
                     source: "qrc:/qml/assets/vinyl-record.png"
                     sourceSize: Qt.size(256, 256)
@@ -652,13 +654,16 @@ Window {
                     antialiasing: true
                     fillMode: Image.PreserveAspectFit
 
+                    // setPaused() is ignored while stopped, so resume from the frozen angle.
+                    property real spinStart: 0
+
                     NumberAnimation on rotation {
-                        from: 0
-                        to: 360
+                        from: vinylDisc.spinStart
+                        to: vinylDisc.spinStart + 360
                         duration: 4200
                         loops: Animation.Infinite
-                        running: peekingVinyl.visible && !app.reduceMotion
-                        paused: !app.isPlaying
+                        running: peekingVinyl.visible && app.isPlaying
+                        onStopped: vinylDisc.spinStart = vinylDisc.rotation % 360
                     }
                 }
             }

@@ -45,6 +45,15 @@ class HlsPlaylist {
   static HlsMediaPlaylist parseMediaPlaylist(const std::string& m3u8Text,
                                              const std::string& baseUrl);
 
+  /// Collects every Widevine `#EXT-X-KEY` / `#EXT-X-SESSION-KEY` entry of a
+  /// master or media playlist. Apple puts the PSSH of a track into the master's
+  /// session key, so parsing only the media playlist loses it.
+  static std::vector<HlsKeyInfo> parseWidevineKeys(const std::string& m3u8Text);
+
+  /// Wraps a 16-byte KID into the 52-byte Widevine PSSH box MusicKit uses.
+  /// Lets playback start when the stream carries the key only in `tenc`.
+  static std::vector<uint8_t> psshFromKeyId(const std::vector<uint8_t>& keyId);
+
   static std::string resolveUrl(const std::string& baseUrl, const std::string& ref);
 };
 

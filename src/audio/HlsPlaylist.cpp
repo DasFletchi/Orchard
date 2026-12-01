@@ -61,22 +61,41 @@ std::vector<uint8_t> decodeWidevineKeyUri(const std::string& uri) {
     return {};
   }
 
-  const QByteArray raw = QByteArray::fromBase64(QByteArray::fromStdString(b64));
+  // This is a URL attribute: tolerate the URL-safe alphabet and percent escapes.
+  for (char& c : b64) {
+    if (c == '-') {
+      c = '+';
+    } else if (c == '_') {
+      c = '/';
+    }
+  }
+  const QByteArray decoded = QByteArray::fromPercentEncoding(QByteArray::fromStdString(b64));
+  const QByteArray raw = QByteArray::fromBase64(decoded);
   if (raw.size() >= 32 && raw.mid(4, 4) == "pssh") {
     return std::vector<uint8_t>(reinterpret_cast<const uint8_t*>(raw.constData()),
                                 reinterpret_cast<const uint8_t*>(raw.constData()) + raw.size());
   }
   if (raw.size() == 16) {
-    // Wrap 16-byte KID in the exact 52-byte Widevine PSSH structure used by MusicKit.
-    std::vector<uint8_t> pssh = {
-        0x00, 0x00, 0x00, 0x34, 'p',  's',  's',  'h',  0x00, 0x00, 0x00, 0x00, 0xed,
-        0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce, 0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d,
-        0x21, 0xed, 0x00, 0x00, 0x00, 0x14, 0x08, 0x01, 0x12, 0x10};
-    pssh.insert(pssh.end(), reinterpret_cast<const uint8_t*>(raw.constData()),
-                reinterpret_cast<const uint8_t*>(raw.constData()) + 16);
-    return pssh;
+    return HlsPlaylist::psshFromKeyId(
+        std::vector<uint8_t>(reinterpret_cast<const uint8_t*>(raw.constData()),
+                             reinterpret_cast<const uint8_t*>(raw.constData()) + 16));
   }
   return {};
+}
+
+void appendWidevineKey(const std::string& line, std::vector<HlsKeyInfo>* out) {
+  const std::string fmt = extractAttr(line, "KEYFORMAT");
+  const std::string uri = extractAttr(line, "URI");
+  if (uri.empty()) return;
+  if (fmt.find("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed") == std::string::npos &&
+      fmt.find("widevine") == std::string::npos) {
+    return;  // FairPlay (`com.apple.streamingkeydelivery`) and friends stay untouched.
+  }
+  HlsKeyInfo k;
+  k.keyFormat = fmt;
+  k.uri = uri;
+  k.psshBox = decodeWidevineKeyUri(uri);
+  out->push_back(std::move(k));
 }
 
 }  // namespace
@@ -154,17 +173,9 @@ HlsMediaPlaylist HlsPlaylist::parseMediaPlaylist(const std::string& m3u8Text,
       if (!br.empty()) {
         out.initHasByteRange = parseByteRange(br, lastInitEnd, &out.initByteOffset, &out.initByteLength);
       }
-    } else if (line.rfind("#EXT-X-KEY:", 0) == 0) {
-      const std::string fmt = extractAttr(line, "KEYFORMAT");
-      const std::string uri = extractAttr(line, "URI");
-      if (fmt.find("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed") != std::string::npos ||
-          fmt.find("widevine") != std::string::npos) {
-        HlsKeyInfo k;
-        k.keyFormat = fmt;
-        k.uri = uri;
-        k.psshBox = decodeWidevineKeyUri(uri);
-        out.widevineKeys.push_back(std::move(k));
-      }
+    } else if (line.rfind("#EXT-X-KEY:", 0) == 0 ||
+               line.rfind("#EXT-X-SESSION-KEY:", 0) == 0) {
+      appendWidevineKey(line, &out.widevineKeys);
     } else if (line.rfind("#EXTINF:", 0) == 0) {
       const size_t comma = line.find(',');
       const std::string num =
@@ -187,6 +198,31 @@ HlsMediaPlaylist HlsPlaylist::parseMediaPlaylist(const std::string& m3u8Text,
     }
   }
   return out;
+}
+
+std::vector<HlsKeyInfo> HlsPlaylist::parseWidevineKeys(const std::string& m3u8Text) {
+  std::vector<HlsKeyInfo> keys;
+  std::istringstream ss(m3u8Text);
+  std::string line;
+  while (std::getline(ss, line)) {
+    line = trim(line);
+    if (line.rfind("#EXT-X-KEY:", 0) == 0 || line.rfind("#EXT-X-SESSION-KEY:", 0) == 0) {
+      appendWidevineKey(line, &keys);
+    }
+  }
+  return keys;
+}
+
+std::vector<uint8_t> HlsPlaylist::psshFromKeyId(const std::vector<uint8_t>& keyId) {
+  if (keyId.size() != 16) return {};
+  // `pssh` v0: 4 size + 'pssh' + 4 version/flags + 16 system id + 4 data size + 20 data,
+  // i.e. 52 bytes total with one 16-byte KID.
+  std::vector<uint8_t> pssh = {
+      0x00, 0x00, 0x00, 0x34, 'p',  's',  's',  'h',  0x00, 0x00, 0x00, 0x00, 0xed,
+      0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce, 0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d,
+      0x21, 0xed, 0x00, 0x00, 0x00, 0x14, 0x08, 0x01, 0x12, 0x10};
+  pssh.insert(pssh.end(), keyId.begin(), keyId.end());
+  return pssh;
 }
 
 }  // namespace orchard

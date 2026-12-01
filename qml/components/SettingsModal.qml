@@ -121,12 +121,6 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: 10
 
-                        Rectangle {
-                            width: 8
-                            height: 8
-                            radius: 4
-                            color: app.signedIn ? Theme.success : Theme.warning
-                        }
                         Text {
                             Layout.fillWidth: true
                             text: app.signedIn ? "Angemeldet" : "Nicht angemeldet"

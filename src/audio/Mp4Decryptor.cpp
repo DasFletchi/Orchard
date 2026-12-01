@@ -329,6 +329,15 @@ bool Mp4Decryptor::parseInitSegment(const uint8_t* data,
     if (errorOut) *errorOut = "Missing moov box in init segment";
     return false;
   }
+
+  // Some packagers emit `pssh` next to `moov` rather than inside it.
+  if (outInfo->widevinePssh.empty()) {
+    iterateBoxes(data, 0, size, [&](const BoxSlice& b) {
+      if (b.type == fourcc("pssh") && b.payloadSize >= 24 && isWidevineSystemId(b.payload + 4)) {
+        outInfo->widevinePssh.assign(data + b.boxOffset, data + b.boxOffset + b.boxSize);
+      }
+    });
+  }
   return true;
 }
 

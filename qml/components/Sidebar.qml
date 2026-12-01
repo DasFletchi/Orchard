@@ -11,6 +11,7 @@ Rectangle {
     signal navSelected(string navId)
     signal playlistOpened(var collection)
     signal settingsClicked()
+    signal loginClicked()
 
     color: Theme.sidebar
     border.width: 0
@@ -202,61 +203,65 @@ Rectangle {
             Layout.fillHeight: true
         }
 
-        // Bottom account & playback status + settings
-        Rectangle {
-            id: accountRow
+        // Bottom-left corner: settings always, sign-in only while signed out.
+        RowLayout {
             Layout.fillWidth: true
-            height: 34
-            radius: Theme.radiusSm
-            color: accHover.hovered ? Theme.surfaceHover : "transparent"
-            activeFocusOnTab: true
+            Layout.alignment: Qt.AlignLeft
+            spacing: 2
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: root.compactRail ? 0 : 10
-                anchors.rightMargin: root.compactRail ? 0 : 10
-                spacing: 8
-
-                Rectangle {
-                    Layout.alignment: root.compactRail ? Qt.AlignHCenter : Qt.AlignVCenter
-                    width: 8
-                    height: 8
-                    radius: 4
-                    color: app.signedIn ? Theme.success : Theme.warning
-                }
-
-                Text {
-                    visible: !root.compactRail
-                    Layout.fillWidth: true
-                    text: app.signedIn ? "Angemeldet" : "Anmelden…"
-                    color: Theme.textMuted
-                    font.pixelSize: 13
-                    elide: Text.ElideRight
-                }
-
-                VectorIcon {
-                    visible: !root.compactRail
-                    width: 14
-                    height: 14
-                    iconColor: Theme.textDim
-                    pathData: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"
-                }
-            }
-            HoverHandler { id: accHover }
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
+            IconButton {
+                implicitWidth: 30
+                implicitHeight: 30
+                iconSize: 15
+                iconPath: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"
                 onClicked: root.settingsClicked()
             }
 
-            Keys.onPressed: (event) => {
-                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                    root.settingsClicked()
-                    event.accepted = true
+            Rectangle {
+                id: loginButton
+                visible: !app.signedIn && !root.compactRail
+                implicitWidth: loginLabel.implicitWidth + 18
+                height: 26
+                radius: Theme.radiusSm
+                color: loginHover.hovered ? Theme.surfaceHover : "transparent"
+                activeFocusOnTab: true
+
+                Text {
+                    id: loginLabel
+                    anchors.centerIn: parent
+                    text: "Anmelden"
+                    color: loginHover.hovered || loginButton.activeFocus ? Theme.text : Theme.textMuted
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
                 }
+                HoverHandler { id: loginHover }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.loginClicked()
+                }
+
+                Keys.onPressed: (event) => {
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                        root.loginClicked()
+                        event.accepted = true
+                    }
+                }
+
+                FocusRing { target: loginButton; targetRadius: loginButton.radius }
             }
 
-            FocusRing { target: accountRow; targetRadius: accountRow.radius }
+            // Narrow rail cannot fit the label, so sign-in becomes an icon.
+            IconButton {
+                visible: !app.signedIn && root.compactRail
+                implicitWidth: 30
+                implicitHeight: 30
+                iconSize: 15
+                iconPath: "M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M19 8v6 M22 11h-6"
+                onClicked: root.loginClicked()
+            }
+
+            Item { Layout.fillWidth: true }
         }
     }
 }
