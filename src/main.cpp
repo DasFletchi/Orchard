@@ -16,6 +16,7 @@ int main(int argc, char* argv[]) {
   QIcon appIcon;
   appIcon.addFile(QStringLiteral(":/qml/assets/apple-music-icon-32.png"), QSize(32, 32));
   appIcon.addFile(QStringLiteral(":/qml/assets/apple-music-icon-64.png"), QSize(64, 64));
+  appIcon.addFile(QStringLiteral(":/qml/assets/apple-music-icon-128.png"), QSize(128, 128));
   appIcon.addFile(QStringLiteral(":/qml/assets/apple-music-icon-256.png"), QSize(256, 256));
   appIcon.addFile(QStringLiteral(":/qml/assets/apple-music-icon.svg"));
   app.setWindowIcon(appIcon);
