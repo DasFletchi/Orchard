@@ -49,7 +49,6 @@ QVariantMap stationToMap(const StationItem& s) {
   return {
       {QStringLiteral("id"), s.id},
       {QStringLiteral("catalogId"), s.id},
-      {QStringLiteral("isStation"), true},
       {QStringLiteral("isPlaylist"), false},
       {QStringLiteral("isLibrary"), false},
       {QStringLiteral("title"), s.title},
@@ -191,6 +190,14 @@ AppController::AppController(QObject* parent)
               seen.insert(t.catalogId);
               queue_.push_back(trackToMap(t));
               ++added;
+            }
+            if (added == 0) {
+              // Every song was already queued: a repeat beats a silent stop.
+              for (const auto& t : tracks) {
+                if (t.catalogId.isEmpty()) continue;
+                queue_.push_back(trackToMap(t));
+                ++added;
+              }
             }
             if (added > 0) emit queueChanged();
 
@@ -352,14 +359,14 @@ AppController::AppController(QObject* parent)
   connect(player_, &AudioPlayer::qualityChanged, this, &AppController::qualityChanged);
 
   connect(player_, &AudioPlayer::trackFinished, this, [this]() {
-    if (repeatMode_ && queueIndex_ >= 0) {
-      startQueueIndex(queueIndex_);
+    // A station is already endless: repeat and shuffle must not trap it on the
+    // buffered slice, they would either loop one song or replay a few.
+    if (stationMode_) {
+      nextTrack();
       return;
     }
-    if (stationMode_ && queueIndex_ + 1 >= queue_.size()) {
-      // Keep the slot open until the rolling feed delivers the next songs.
-      stationWaitForTracks_ = true;
-      requestStationTracks();
+    if (repeatMode_ && queueIndex_ >= 0) {
+      startQueueIndex(queueIndex_);
       return;
     }
     nextTrack();
@@ -492,10 +499,7 @@ void AppController::clearAccountState() {
   librarySongs_.clear();
   libraryPlaylists_.clear();
   stations_.clear();
-  stationMode_ = false;
-  stationFetching_ = false;
-  stationWaitForTracks_ = false;
-  activeStationId_.clear();
+  endStation();
   emit stationsChanged();
   emit libraryChanged();
 
@@ -546,6 +550,7 @@ void AppController::refreshAll() {
     });
 
     api_->fetchStorefront();
+    loadStations();
     api_->fetchLibraryRecentlyAdded();
     api_->fetchLibraryAlbums();
     api_->fetchLibrarySongs();
@@ -589,11 +594,11 @@ void AppController::playStation(const QVariantMap& station) {
   if (id.isEmpty()) return;
 
   player_->stop();
+  clearPlaybackState();
   activeStationId_ = id;
   stationMode_ = true;
   stationWaitForTracks_ = true;
   stationFetching_ = false;
-  positionMs_ = 0;
   queue_.clear();
   queueIndex_ = -1;
   emit queueChanged();
@@ -606,6 +611,13 @@ void AppController::requestStationTracks() {
   if (!stationMode_ || stationFetching_ || activeStationId_.isEmpty()) return;
   stationFetching_ = true;
   api_->fetchStationNextTracks(activeStationId_);
+}
+
+void AppController::endStation() {
+  stationMode_ = false;
+  stationFetching_ = false;
+  stationWaitForTracks_ = false;
+  activeStationId_.clear();
 }
 
 void AppController::openCollection(const QString& id, bool isPlaylist, bool isLibrary) {
@@ -691,10 +703,7 @@ void AppController::noteLibraryResponse(const QString& key) {
 void AppController::playTrackFromList(const QVariantList& tracks, int index) {
   if (tracks.isEmpty() || index < 0 || index >= tracks.size()) return;
   // Any explicit pick ends the endless station it may have interrupted.
-  stationMode_ = false;
-  stationFetching_ = false;
-  stationWaitForTracks_ = false;
-  activeStationId_.clear();
+  endStation();
   queue_ = tracks;
   emit queueChanged();
   startQueueIndex(index);
@@ -702,10 +711,7 @@ void AppController::playTrackFromList(const QVariantList& tracks, int index) {
 
 void AppController::playTrackMap(const QVariantMap& track) {
   if (track.isEmpty()) return;
-  stationMode_ = false;
-  stationFetching_ = false;
-  stationWaitForTracks_ = false;
-  activeStationId_.clear();
+  endStation();
   queue_ = {track};
   emit queueChanged();
   startQueueIndex(0);
@@ -738,7 +744,13 @@ void AppController::removeFromQueue(int index) {
     if (queue_.isEmpty()) {
       queueIndex_ = -1;
       stop();
-      clearPlaybackState();
+      if (stationMode_) {
+        // The station keeps running and refills the empty queue.
+        stationWaitForTracks_ = true;
+        requestStationTracks();
+      } else {
+        clearPlaybackState();
+      }
     } else {
       startQueueIndex(std::min(queueIndex_, static_cast<int>(queue_.size()) - 1));
     }
@@ -831,6 +843,18 @@ void AppController::stop() { player_->stop(); }
 
 void AppController::nextTrack() {
   if (queue_.isEmpty()) return;
+  if (stationMode_) {
+    // Endless: advance inside the buffer, and keep the slot open while the
+    // rolling feed delivers more instead of stopping at the last song.
+    // Shuffle and repeat must not apply, they would only replay the slice.
+    if (queueIndex_ + 1 < queue_.size()) {
+      startQueueIndex(queueIndex_ + 1);
+    } else {
+      stationWaitForTracks_ = true;
+      requestStationTracks();
+    }
+    return;
+  }
   if (shuffleMode_ && queue_.size() > 1) {
     int next = queueIndex_;
     while (next == queueIndex_) {
@@ -841,10 +865,6 @@ void AppController::nextTrack() {
   }
   if (queueIndex_ + 1 < queue_.size()) {
     startQueueIndex(queueIndex_ + 1);
-  } else if (stationMode_) {
-    // Manual "next" on the last buffered song keeps the station alive too.
-    stationWaitForTracks_ = true;
-    requestStationTracks();
   } else if (repeatMode_) {
     startQueueIndex(0);
   } else {

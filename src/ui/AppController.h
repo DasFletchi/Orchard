@@ -198,6 +198,7 @@ class AppController final : public QObject {
  private:
   void startQueueIndex(int idx);
   void requestStationTracks();
+  void endStation();
   void noteLibraryResponse(const QString& key);
   void clearAccountState();
   void restartLoadedTrack();

@@ -9,7 +9,6 @@
 #include <QPointer>
 #include <QUrl>
 
-#include <atomic>
 #include <memory>
 #include <thread>
 

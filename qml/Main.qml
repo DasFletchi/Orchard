@@ -64,6 +64,9 @@ Window {
                 win.currentPage = "library"
             }
             if (win.enjoyMode && !app.hasActiveTrack) win.enjoyMode = false
+
+            // A fresh sign-in must not wait for a chart reload to show "Für dich".
+            if (app.signedIn && app.stations.length === 0) app.loadStations()
         }
     }
 
@@ -73,8 +76,13 @@ Window {
     }
 
     function navigateTo(page) {
-        if (page === "discover" && app.chartAlbums.length === 0) {
-            app.loadDiscover()
+        if (page === "discover") {
+            if (app.chartAlbums.length === 0) {
+                app.loadDiscover()
+            } else {
+                // Charts are cached, the personalized stations are not.
+                app.loadStations()
+            }
         }
         if (page !== currentPage) {
             // Reassign instead of mutating: QML does not notify bindings for
