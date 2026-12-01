@@ -8,23 +8,32 @@ namespace {
 
 struct CurlGlobalInit {
   CurlGlobalInit() { curl_global_init(CURL_GLOBAL_DEFAULT); }
-  // Handles are intentionally kept for the lifetime of each thread: libcurl
-  // reuses their connection cache (TLS session, DNS, keep-alive), which is what
-  // turns a track start from six handshakes into reused sockets. Tearing a
-  // handle down here would invalidate connections still held by worker threads.
-  ~CurlGlobalInit() = default;
+  ~CurlGlobalInit() { curl_global_cleanup(); }
 };
 
 void ensureCurlInit() {
   static CurlGlobalInit instance;
 }
 
-/// One easy handle per thread, reset (not destroyed) for every request. The
-/// handle keeps its connection cache, so the playlist, init segment, license
-/// and media segments share sockets instead of paying a TLS handshake each.
+/// One easy handle per thread, reset (not destroyed) for every request so its
+/// connection cache survives: the playlist, init segment, license and media
+/// segments then share sockets instead of paying a TLS handshake each. The
+/// handle is destroyed with its thread, so a thread created per track cannot
+/// leak sockets or file descriptors.
+struct ThreadCurl {
+  CURL* handle = nullptr;
+  ThreadCurl() {
+    ensureCurlInit();
+    handle = curl_easy_init();
+  }
+  ~ThreadCurl() {
+    if (handle) curl_easy_cleanup(handle);
+  }
+};
+
 CURL* threadCurlHandle() {
-  static thread_local CURL* handle = curl_easy_init();
-  return handle;
+  static thread_local ThreadCurl curl;
+  return curl.handle;
 }
 
 size_t writeCallback(char* ptr, size_t size, size_t nmemb, void* userdata) {

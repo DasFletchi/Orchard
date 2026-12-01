@@ -123,10 +123,7 @@ GstPadProbeReturn inspectSinkBuffer(GstPad* pad, GstPadProbeInfo* info, gpointer
     if (known) {
       stats->inspected.fetch_add(1, std::memory_order_relaxed);
       stats->inspectedNs.fetch_add(ns, std::memory_order_relaxed);
-      if (silent) {
-        stats->silent.fetch_add(1, std::memory_order_relaxed);
-        stats->silentNs.fetch_add(ns, std::memory_order_relaxed);
-      }
+      if (silent) stats->silentNs.fetch_add(ns, std::memory_order_relaxed);
     }
     return GST_PAD_PROBE_OK;
   }
@@ -310,7 +307,6 @@ void AudioPlayer::startWorker(
   buffersPushed_.store(0, std::memory_order_relaxed);
   decodeStats_.buffers.store(0, std::memory_order_relaxed);
   decodeStats_.inspected.store(0, std::memory_order_relaxed);
-  decodeStats_.silent.store(0, std::memory_order_relaxed);
   decodeStats_.inspectedNs.store(0, std::memory_order_relaxed);
   decodeStats_.silentNs.store(0, std::memory_order_relaxed);
   decodeSince_ = std::chrono::steady_clock::time_point{};
@@ -1000,12 +996,15 @@ bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConf
     return false;
   }
 
-  // The sink pad is the only place that proves audio was decoded, not merely
-  // pushed upstream. The probe lives as long as the pipeline's sink.
-  if (GstPad* sinkPad = gst_element_get_static_pad(sink, "sink")) {
-    gst_pad_add_probe(sinkPad, GST_PAD_PROBE_TYPE_BUFFER, &inspectSinkBuffer, &decodeStats_,
+  // Probe the decoder output side of the volume element: after the decoder (so
+  // "no buffers" really means nothing was decoded), but before the volume (so a
+  // muted app is not mistaken for a silent decode).
+  decodeProbeAttached_.store(false, std::memory_order_relaxed);
+  if (GstPad* probePad = gst_element_get_static_pad(vol, "sink")) {
+    gst_pad_add_probe(probePad, GST_PAD_PROBE_TYPE_BUFFER, &inspectSinkBuffer, &decodeStats_,
                       nullptr);
-    gst_object_unref(sinkPad);
+    gst_object_unref(probePad);
+    decodeProbeAttached_.store(true, std::memory_order_relaxed);
   }
 
   {
@@ -1078,6 +1077,7 @@ void AudioPlayer::teardownPipeline() {
     gst_->volume = nullptr;
   }
   if (!pipeline) return;
+  decodeProbeAttached_.store(false, std::memory_order_relaxed);
   // Synchronous on purpose: a device must never be opened by the next pipeline
   // while the previous sink is still shutting down. Only the mutex is released
   // here, so the running worker cannot be blocked behind this call.
@@ -1265,6 +1265,7 @@ void AudioPlayer::pollBusAndPosition() {
     // frame leaves the sink running on its clock (progress moves) while the
     // speaker stays silent. Catch both "nothing decoded" and "only silence".
     if (!uriMode && !decodeFallbackDone_ &&
+        decodeProbeAttached_.load(std::memory_order_relaxed) &&
         buffersPushed_.load(std::memory_order_relaxed) > 0) {
       const auto now = std::chrono::steady_clock::now();
       if (decodeSince_ == std::chrono::steady_clock::time_point{}) decodeSince_ = now;
@@ -1277,7 +1278,7 @@ void AudioPlayer::pollBusAndPosition() {
       if (waitedMs > 5000 && decoded == 0) {
         reason = QStringLiteral(
             "Der Decoder liefert keine Audiodaten (AAC/Entschlüsselung) – Vorschau läuft.");
-      } else if (inspectedNs >= 2500000000ULL && silentNs >= inspectedNs) {
+      } else if (inspectedNs >= 6000000000ULL && silentNs >= inspectedNs) {
         reason = QStringLiteral(
             "Der Decoder liefert nur Stille (AAC/Entschlüsselung) – Vorschau läuft.");
       }

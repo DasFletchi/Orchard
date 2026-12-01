@@ -77,7 +77,6 @@ class AudioPlayer final : public QObject {
   struct DecodeStats {
     std::atomic<uint64_t> buffers{0};
     std::atomic<uint64_t> inspected{0};
-    std::atomic<uint64_t> silent{0};
     std::atomic<uint64_t> inspectedNs{0};
     std::atomic<uint64_t> silentNs{0};
   };
@@ -140,6 +139,9 @@ class AudioPlayer final : public QObject {
   /// fires once the worker really handed audio to the pipeline.
   std::atomic<uint64_t> buffersPushed_{0};
   DecodeStats decodeStats_;
+  /// False when the sink has no pad to attach the probe to: without it, zero
+  /// decoded buffers means unknown, not silent, and must not trigger a fallback.
+  std::atomic<bool> decodeProbeAttached_{false};
   std::chrono::steady_clock::time_point decodeSince_{};
   bool decodeFallbackDone_ = false;
   /// Preview Apple handed along with the full track, used when the full audio

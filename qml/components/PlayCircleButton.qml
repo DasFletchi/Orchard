@@ -37,16 +37,16 @@ Rectangle {
         width: Math.round(root.buttonSize * 0.52)
         height: width
         visible: root.loading
-        // Rotate a cached texture of the arc. Re-tessellating the stroked shape
-        // every frame made the small arc shimmer and look off-centre.
-        layer.enabled: root.loading && !app.reduceMotion
-        layer.smooth: true
 
         VectorIcon {
             anchors.fill: parent
             filled: false
             iconColor: playHov.hovered ? Theme.text : Theme.bg
             pathData: "M21 12a9 9 0 1 1-6.36-8.36"
+            // The rotated item caches its raster once; rotating a texture avoids
+            // re-rendering the small stroked arc on every animation frame.
+            layer.enabled: root.loading && !app.reduceMotion
+            layer.smooth: true
             // Render-thread animator: the arc keeps a constant angular speed
             // even while the main thread is busy starting a track, instead of
             // stepping with the UI frame and looking like it wobbles.
