@@ -215,6 +215,9 @@ std::vector<HlsKeyInfo> HlsPlaylist::parseWidevineKeys(const std::string& m3u8Te
 
 std::vector<uint8_t> HlsPlaylist::psshFromKeyId(const std::vector<uint8_t>& keyId) {
   if (keyId.size() != 16) return {};
+  // Some packagers leave `tenc` at the all-zero KID for clear content; a PSSH
+  // built from it would only produce a rejected license request.
+  if (std::all_of(keyId.begin(), keyId.end(), [](uint8_t b) { return b == 0; })) return {};
   // `pssh` v0: 4 size + 'pssh' + 4 version/flags + 16 system id + 4 data size + 20 data,
   // i.e. 52 bytes total with one 16-byte KID.
   std::vector<uint8_t> pssh = {

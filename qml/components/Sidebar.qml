@@ -204,10 +204,12 @@ Rectangle {
         }
 
         // Bottom-left corner: settings always, sign-in only while signed out.
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.alignment: Qt.AlignLeft
-            spacing: 2
+        // One column on the 56px rail, one row on the full sidebar.
+        GridLayout {
+            Layout.alignment: root.compactRail ? Qt.AlignHCenter : Qt.AlignLeft
+            columns: root.compactRail ? 1 : 2
+            columnSpacing: 2
+            rowSpacing: 2
 
             IconButton {
                 implicitWidth: 30
@@ -260,8 +262,6 @@ Rectangle {
                 iconPath: "M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M19 8v6 M22 11h-6"
                 onClicked: root.loginClicked()
             }
-
-            Item { Layout.fillWidth: true }
         }
     }
 }
