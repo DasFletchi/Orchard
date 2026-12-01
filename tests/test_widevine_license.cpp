@@ -54,25 +54,51 @@ int main(int argc, char* argv[]) {
   assert(!json.contains(QStringLiteral("X-Apple-Renewal")));
   assert(json.size() == 6);
 
-  // Retry matrix: the web player's variant first, then the PSSH spelling, then
-  // the ids the player already knew, then the catalog id of a library row.
+  // The direct clients forward Apple's key URI untouched; anything else is no
+  // key reference at all.
+  assert(orchard::widevineLicenseUriVerbatim("data:text/plain;base64,AAECAw==") ==
+         "data:text/plain;base64,AAECAw==");
+  assert(orchard::widevineLicenseUriVerbatim("skd://ESIzRFVmd4iZqrvM3e7/AA==") ==
+         "skd://ESIzRFVmd4iZqrvM3e7/AA==");
+  assert(orchard::widevineLicenseUriVerbatim("https://example.com/key").empty());
+
+  // Retry matrix for a library stream: the web player's shape first, then
+  // Apple's own URI, then the id as a purchase adam id, then the catalog id,
+  // then the id the row was opened under.
   const std::string keyUri = "data:text/plain;base64,AAECAw==";
   const auto matrix = orchard::widevineLicenseAttempts(
-      keyUri, pssh, "111", "222", "333", /*isLibrary=*/true);
-  assert(matrix.size() == 4);
+      keyUri, pssh, "111", "222", "333", /*playbackWasLibrary=*/true);
+  assert(matrix.size() == 5);
+  assert(matrix[0].kind == orchard::LicenseAttempt::Kind::NormalizedUri);
   assert(matrix[0].uri == "data:;base64,AAECAw==");
   assert(matrix[0].adamId == "111");
   assert(matrix[0].isLibrary);
-  assert(matrix[1].uri == "data:;base64," + base64(pssh));
-  assert(matrix[1].adamId == "111");
-  assert(matrix[2].adamId == "222");
+  assert(matrix[1].kind == orchard::LicenseAttempt::Kind::VerbatimUri);
+  assert(matrix[1].uri == "data:text/plain;base64,AAECAw==");
+  assert(matrix[1].isLibrary);
+  assert(matrix[2].kind == orchard::LicenseAttempt::Kind::LibraryIdFalse);
+  assert(matrix[2].adamId == "111");
+  assert(!matrix[2].isLibrary);
+  assert(matrix[3].kind == orchard::LicenseAttempt::Kind::CatalogId);
   assert(matrix[3].adamId == "333");
   assert(!matrix[3].isLibrary);
+  assert(matrix[4].kind == orchard::LicenseAttempt::Kind::InputId);
+  assert(matrix[4].adamId == "222");
+  assert(!matrix[4].isLibrary);
 
-  // Equal ids collapse to one attempt, and a catalog row has no catalog variant.
-  const auto deduped = orchard::widevineLicenseAttempts(keyUri, pssh, "111", "111", "", false);
-  assert(deduped.size() == 2);
-  assert(deduped[1].uri == "data:;base64," + base64(pssh));
+  // A catalog row is licensed under the id Apple echoed, without a library
+  // variant; equal ids collapse, and without a key URI the PSSH is named.
+  const auto catalog = orchard::widevineLicenseAttempts(keyUri, pssh, "111", "111", "", false);
+  assert(catalog.size() == 2);
+  assert(catalog[0].kind == orchard::LicenseAttempt::Kind::NormalizedUri);
+  assert(!catalog[0].isLibrary);
+  assert(catalog[1].kind == orchard::LicenseAttempt::Kind::VerbatimUri);
+
+  const auto noKey = orchard::widevineLicenseAttempts("", pssh, "111", "111", "", false);
+  assert(noKey.size() == 1);
+  assert(noKey[0].kind == orchard::LicenseAttempt::Kind::PsshUri);
+  assert(noKey[0].uri == "data:;base64," + base64(pssh));
+
   assert(orchard::widevineLicenseAttempts(keyUri, pssh, "", "", "", false).empty());
 
   std::printf("widevine license request ok\n");

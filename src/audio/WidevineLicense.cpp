@@ -26,33 +26,63 @@ std::string widevineLicenseUri(const std::string& keyUri,
   return "data:;base64," + toBase64(pssh).toStdString();
 }
 
+std::string widevineLicenseUriVerbatim(const std::string& keyUri) {
+  const bool dataUri =
+      keyUri.rfind("data:", 0) == 0 && keyUri.find(";base64,") != std::string::npos;
+  if (dataUri || keyUri.rfind("skd://", 0) == 0) return keyUri;
+  return {};
+}
+
 std::vector<LicenseAttempt> widevineLicenseAttempts(
     const std::string& keyUri, const std::vector<uint8_t>& pssh,
     const std::string& playbackAdamId, const std::string& inputSongId,
-    const std::string& catalogId, bool isLibrary) {
-  const std::string psshUri = widevineLicenseUri({}, pssh);
-  const std::string keyUriData = widevineLicenseUri(keyUri, pssh);
+    const std::string& catalogId, bool playbackWasLibrary) {
+  const std::string normalized = widevineLicenseUri(keyUri, pssh);
+  const std::string verbatim = widevineLicenseUriVerbatim(keyUri);
+  const bool hasKeyUri = !HlsPlaylist::keyUriPayload(keyUri).empty();
 
   std::vector<LicenseAttempt> out;
-  auto add = [&out](LicenseAttempt attempt) {
-    if (attempt.adamId.empty() || attempt.uri.empty()) return;
+  auto add = [&out](LicenseAttempt::Kind kind, const std::string& uri, const std::string& adamId,
+                    bool isLibrary) {
+    if (adamId.empty() || uri.empty()) return;
     for (const auto& existing : out) {
-      if (existing.uri == attempt.uri && existing.adamId == attempt.adamId &&
-          existing.isLibrary == attempt.isLibrary) {
+      if (existing.uri == uri && existing.adamId == adamId &&
+          existing.isLibrary == isLibrary) {
         return;
       }
     }
-    out.push_back(std::move(attempt));
+    out.push_back({kind, uri, adamId, isLibrary});
   };
 
-  // What the web player sends.
-  add({keyUriData, playbackAdamId, isLibrary});
-  // Same asset, but named as the PSSH inside the CDM challenge.
-  add({psshUri, playbackAdamId, isLibrary});
-  // The id the user actually pressed play on (catalog id for catalog rows).
-  add({keyUriData, inputSongId, isLibrary});
-  // A library row also has a catalog id: Apple licenses that under the catalog id.
-  if (isLibrary) add({keyUriData, catalogId, false});
+  // Without a key URI the challenge's PSSH is the only asset name available.
+  const std::string& webPlayerUri = normalized;
+  const LicenseAttempt::Kind webPlayerKind =
+      hasKeyUri ? LicenseAttempt::Kind::NormalizedUri : LicenseAttempt::Kind::PsshUri;
+
+  // webPlayback may echo no id at all; the row the user pressed play on is the
+  // next-best name.
+  const std::string baseId = playbackAdamId.empty() ? inputSongId : playbackAdamId;
+
+  // What the web player sends: `data:;base64,<payload>` and the echoed id.
+  add(webPlayerKind, webPlayerUri, baseId, playbackWasLibrary);
+  // What the direct download clients send: Apple's own key URI, untouched.
+  if (!verbatim.empty() && verbatim != normalized) {
+    add(LicenseAttempt::Kind::VerbatimUri, verbatim, baseId, playbackWasLibrary);
+  }
+  // A library stream that is really a purchase: the echoed id is the purchase
+  // adam id, and Apple licenses it as a catalog asset.
+  if (playbackWasLibrary) {
+    add(LicenseAttempt::Kind::LibraryIdFalse, webPlayerUri, baseId, false);
+  }
+  // A library row also knows its catalog id; that is the id a working client
+  // licenses a saved catalog song under.
+  if (!catalogId.empty()) {
+    add(LicenseAttempt::Kind::CatalogId, webPlayerUri, catalogId, false);
+  }
+  // The id the user pressed play on, when webPlayback returned a different one.
+  if (!inputSongId.empty() && inputSongId != baseId && inputSongId != catalogId) {
+    add(LicenseAttempt::Kind::InputId, webPlayerUri, inputSongId, false);
+  }
   return out;
 }
 

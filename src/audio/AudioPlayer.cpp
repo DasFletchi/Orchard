@@ -87,9 +87,12 @@ struct WidevineKey {
 
 /// Prefers the playlist's Widevine key (the web player builds both the license
 /// challenge and the request's `uri` from it), then the init segment's `pssh`,
-/// then a PSSH rebuilt from the `tenc` KID. `uri` is only filled when the PSSH
-/// came from the same playlist key, so the two never describe different assets.
-WidevineKey resolveWidevineKey(const Mp4InitInfo& init, const std::vector<HlsKeyInfo>& keys) {
+/// then an untyped CENC key, then a PSSH rebuilt from the `tenc` KID. `uri` is
+/// only filled when the PSSH came from the same playlist key, so the two never
+/// describe different assets. A fabricated PSSH is only a guess; Apple refuses
+/// a license for an asset it did not name, so it stays the last resort.
+WidevineKey resolveWidevineKey(const Mp4InitInfo& init, const std::vector<HlsKeyInfo>& keys,
+                               const std::vector<HlsKeyInfo>& untypedKeys) {
   WidevineKey out;
   for (const auto& key : keys) {
     if (!key.psshBox.empty()) {
@@ -104,14 +107,28 @@ WidevineKey resolveWidevineKey(const Mp4InitInfo& init, const std::vector<HlsKey
     out.source = "init";
     return out;
   }
+  // Web playback often ships its key without a KEYFORMAT. That key describes
+  // this Widevine asset only when the init segment proves the `cenc` scheme;
+  // a `cbcs` stream is FairPlay and can never be licensed here.
+  if (init.scheme == WidevineCdmHost::Scheme::Cenc) {
+    for (const auto& key : untypedKeys) {
+      if (!key.psshBox.empty()) {
+        out.pssh = key.psshBox;
+        out.uri = key.uri;
+        out.source = "playlist-untyped";
+        return out;
+      }
+    }
+  }
   out.pssh = HlsPlaylist::psshFromKeyId(init.defaultKeyId);
   if (!out.pssh.empty()) out.source = "tenc-kid";
   return out;
 }
 
-// Exactly the header set Apple's web player uses. Sending the user token twice
-// under two names (and once under a non-standard name) only gives the license
-// endpoint another reason to answer 400.
+// Header set of the Apple Music web player. The license endpoint has been seen
+// to read the user token from either spelling, and `Authorization` is what
+// carries the developer token; nothing here is a duplicate value under a made-up
+// name, which is what previously produced a 400.
 HttpClient::HeaderList buildAppleHeaders(const QString& devToken, const QString& userToken) {
   return {
       {"Authorization", "Bearer " + devToken.toStdString()},
@@ -253,59 +270,107 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     };
 
     const auto headers = buildAppleHeaders(devTok, userTok);
-    QJsonObject playbackBody;
+
+    struct PlaybackRequest {
+      QJsonObject body;
+      QString licenseId;
+      bool licenseLibrary = false;
+    };
+    std::vector<PlaybackRequest> playbackRequests;
     if (isLibraryItem) {
+      // A saved catalog song is a catalog asset: stream and license it under
+      // its catalog id, exactly as the working direct clients do. Only a
+      // personal upload has no catalog id and needs the library request, whose
+      // id is then the purchase adam id Apple licenses as a catalog asset.
       if (!catalogId.isEmpty()) {
-        playbackBody[QStringLiteral("subscriptionAdamId")] = catalogId;
+        PlaybackRequest catalog;
+        catalog.body[QStringLiteral("salableAdamId")] = catalogId;
+        catalog.licenseId = catalogId;
+        catalog.licenseLibrary = false;
+        playbackRequests.push_back(catalog);
       }
+      PlaybackRequest library;
       if (!songId.isEmpty()) {
-        playbackBody[QStringLiteral("universalLibraryId")] = songId;
+        library.body[QStringLiteral("universalLibraryId")] = songId;
       }
+      library.licenseId = songId;
+      library.licenseLibrary = true;
+      playbackRequests.push_back(library);
     } else {
-      playbackBody[QStringLiteral("salableAdamId")] = songId;
+      PlaybackRequest catalog;
+      catalog.body[QStringLiteral("salableAdamId")] = songId;
+      catalog.licenseId = songId;
+      playbackRequests.push_back(catalog);
     }
 
-    const HttpResponse wbResp = HttpClient::postJson(
-        "https://play.itunes.apple.com/WebObjects/MZPlay.woa/wa/webPlayback",
-        QJsonDocument(playbackBody).toJson(QJsonDocument::Compact).toStdString(), headers, &cancel);
-    if (aborted()) return;
+    QJsonObject songObj;
+    QString licenseId = songId;
+    bool requestWasLibrary = isLibraryItem;
+    int playbackStatus = 0;
+    bool gotPlayback = false;
+    for (const auto& request : playbackRequests) {
+      if (request.body.isEmpty()) continue;
+      const HttpResponse wbResp = HttpClient::postJson(
+          "https://play.itunes.apple.com/WebObjects/MZPlay.woa/wa/webPlayback",
+          QJsonDocument(request.body).toJson(QJsonDocument::Compact).toStdString(), headers,
+          &cancel);
+      if (aborted()) return;
+      playbackStatus = wbResp.statusCode;
+      if (!wbResp.ok()) continue;
+      const QJsonObject wbJson =
+          QJsonDocument::fromJson(QByteArray::fromStdString(wbResp.text())).object();
+      const QJsonArray songList = wbJson.value(QStringLiteral("songList")).toArray();
+      if (songList.isEmpty()) continue;
+      songObj = songList.at(0).toObject();
+      licenseId = request.licenseId;
+      requestWasLibrary = request.licenseLibrary;
+      gotPlayback = true;
+      traceStream(QStringLiteral("webPlayback id=%1 library=%2")
+                      .arg(licenseId)
+                      .arg(requestWasLibrary));
+      break;
+    }
 
-    if (!wbResp.ok()) {
+    if (!gotPlayback) {
       if (fallbackToPreview({})) return;
-      QMetaObject::invokeMethod(this, [this, wbResp] {
+      QMetaObject::invokeMethod(this, [this, playbackStatus] {
         setState(PlaybackState::Stopped);
-        emit errorOccurred(QStringLiteral("webPlayback HTTP %1").arg(wbResp.statusCode));
+        emit errorOccurred(
+            playbackStatus > 0
+                ? QStringLiteral("webPlayback HTTP %1 – kein Stream für diesen Titel.")
+                      .arg(playbackStatus)
+                : QStringLiteral("Apple Music hat keinen Stream für diesen Titel geliefert."));
       }, Qt::QueuedConnection);
       return;
     }
 
-    const QJsonObject wbJson = QJsonDocument::fromJson(QByteArray::fromStdString(wbResp.text())).object();
-    const QJsonArray songList = wbJson.value(QStringLiteral("songList")).toArray();
-    if (songList.isEmpty()) {
-      QMetaObject::invokeMethod(this, [this] {
-        setState(PlaybackState::Stopped);
-        emit errorOccurred(QStringLiteral("Apple Music hat keinen Stream für diesen Titel geliefert."));
-      }, Qt::QueuedConnection);
-      return;
-    }
-
-    const QJsonObject songObj = songList.at(0).toObject();
-    const QString resolvedSongId = songObj.value(QStringLiteral("songId")).toString(songId);
+    const QString resolvedSongId = songObj.value(QStringLiteral("songId")).toString(licenseId);
     QString playlistUrl = songObj.value(QStringLiteral("hls-playlist-url")).toString();
     const QString licenseUrl = songObj.value(QStringLiteral("hls-key-server-url")).toString();
 
-    if (playlistUrl.isEmpty()) {
-      const QJsonArray assets = songObj.value(QStringLiteral("assets")).toArray();
-      for (const auto& a : assets) {
-        const QJsonObject ao = a.toObject();
-        const QString u = ao.value(QStringLiteral("URL")).toString();
-        if (!u.isEmpty()) {
-          playlistUrl = u;
-          if (ao.value(QStringLiteral("flavor")).toString().contains(QStringLiteral("ctrp256"))) {
-            break;
-          }
-        }
+    // A personal upload has no HLS manifest: Apple answers with one direct
+    // file, which is not DRM protected and must never cost a license request.
+    QString directUrl;
+    const QJsonArray assets = songObj.value(QStringLiteral("assets")).toArray();
+    for (const auto& a : assets) {
+      const QJsonObject ao = a.toObject();
+      const QString u = ao.value(QStringLiteral("URL")).toString();
+      if (u.isEmpty()) continue;
+      if (u.contains(QStringLiteral(".m3u8"))) {
+        if (playlistUrl.isEmpty()) playlistUrl = u;
+        continue;
       }
+      if (directUrl.isEmpty()) directUrl = u;
+    }
+
+    if (playlistUrl.isEmpty() && !directUrl.isEmpty()) {
+      traceStream(QStringLiteral("direct asset without manifest: %1").arg(directUrl));
+      QMetaObject::invokeMethod(this, [this, directUrl] {
+        qualityLabel_ = QStringLiteral("Upload");
+        emit qualityChanged(qualityLabel_);
+        playDirectUrl(directUrl);
+      }, Qt::QueuedConnection);
+      return;
     }
 
     if (playlistUrl.isEmpty() || licenseUrl.isEmpty()) {
@@ -325,6 +390,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     // Apple ships the Widevine PSSH as `#EXT-X-SESSION-KEY` of the master playlist,
     // so read the keys before the master gets replaced by the selected variant.
     const std::vector<HlsKeyInfo> masterKeys = HlsPlaylist::parseWidevineKeys(m3u8Text);
+    const std::vector<HlsKeyInfo> masterUntypedKeys = HlsPlaylist::parseUntypedKeys(m3u8Text);
     int variantBandwidth = 0;
     const std::string variantUrl =
         HlsPlaylist::selectBestVariantUrl(m3u8Text, mediaPlaylistUrl, &variantBandwidth);
@@ -339,11 +405,14 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     session->playlist = HlsPlaylist::parseMediaPlaylist(m3u8Text, mediaPlaylistUrl);
     session->playlist.widevineKeys.insert(session->playlist.widevineKeys.end(), masterKeys.begin(),
                                          masterKeys.end());
-    traceStream(QStringLiteral("variant=%1 bw=%2 masterKeys=%3 mediaKeys=%4")
+    session->playlist.untypedKeys.insert(session->playlist.untypedKeys.end(),
+                                         masterUntypedKeys.begin(), masterUntypedKeys.end());
+    traceStream(QStringLiteral("variant=%1 bw=%2 masterKeys=%3 mediaKeys=%4 untyped=%5")
                     .arg(QString::fromStdString(mediaPlaylistUrl))
                     .arg(variantBandwidth)
                     .arg(masterKeys.size())
-                    .arg(session->playlist.widevineKeys.size()));
+                    .arg(session->playlist.widevineKeys.size())
+                    .arg(session->playlist.untypedKeys.size()));
     if (session->playlist.segments.empty() || session->playlist.initUrl.empty()) {
       QMetaObject::invokeMethod(this, [this] {
         setState(PlaybackState::Stopped);
@@ -398,8 +467,8 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       // playback successfully open a plain CDM session, and SetServerCertificate
       // is the one protocol step they do not perform. Apple's license endpoint
       // decides on the challenge it receives, not on this local step.
-      const WidevineKey widevine =
-          resolveWidevineKey(session->initInfo, session->playlist.widevineKeys);
+      const WidevineKey widevine = resolveWidevineKey(
+          session->initInfo, session->playlist.widevineKeys, session->playlist.untypedKeys);
       const std::vector<uint8_t>& pssh = widevine.pssh;
       const std::string& keyUri = widevine.uri;
       traceStream(QStringLiteral("initPssh=%1 tencKid=%2 keyUri=%3 pssh=%4 source=%5")
@@ -438,7 +507,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       // the same CDM challenge is reused. See WidevineLicense.h.
       const auto attempts = widevineLicenseAttempts(
           keyUri, pssh, resolvedSongId.toStdString(), songId.toStdString(),
-          catalogId.toStdString(), isLibraryItem);
+          catalogId.toStdString(), requestWasLibrary);
       if (attempts.empty()) {
         cdm_->closeSession(session->cdmSessionId);
         const QString reason = QStringLiteral("Für diesen Titel fehlt eine Lizenz-ID – Vorschau läuft.");
@@ -450,8 +519,17 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         return;
       }
       const int attemptCount = static_cast<int>(attempts.size());
-      int startIndex = licenseVariantHint_.load(std::memory_order_relaxed);
-      if (startIndex < 0 || startIndex >= attemptCount) startIndex = 0;
+      // The hint names the variant kind that worked last, not an index: the
+      // attempt list differs per track, so an index would point at another
+      // combination on the next title.
+      int startIndex = 0;
+      const int hintKind = licenseVariantHint_.load(std::memory_order_relaxed);
+      for (int i = 0; i < attemptCount; ++i) {
+        if (static_cast<int>(attempts[static_cast<size_t>(i)].kind) == hintKind) {
+          startIndex = i;
+          break;
+        }
+      }
 
       HttpResponse licResp;
       QJsonObject licJson;
@@ -461,6 +539,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       QString licMessage;
       bool licensed = false;
       int winningIndex = -1;
+      int attemptsMade = 0;
       for (int n = 0; n < attemptCount && !licensed; ++n) {
         const int index = (startIndex + n) % attemptCount;
         const LicenseAttempt& attempt = attempts[static_cast<size_t>(index)];
@@ -468,6 +547,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
             licenseUrl.toStdString(),
             widevineLicenseBody(challenge, attempt.uri, attempt.adamId, attempt.isLibrary),
             headers, &cancel);
+        ++attemptsMade;
         if (aborted()) {
           cdm_->closeSession(session->cdmSessionId);
           return;
@@ -480,10 +560,11 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         licMessage = licJson.value(QStringLiteral("message")).toString();
         licensed = licResp.ok() && !licB64.isEmpty();
         traceStream(QStringLiteral(
-                        "license attempt=%1/%2 adam=%3 library=%4 http=%5 status=%6 error=%7 "
-                        "bytes=%8 body=%9")
+                        "license attempt=%1/%2 kind=%3 adam=%4 library=%5 http=%6 status=%7 "
+                        "error=%8 bytes=%9 body=%10")
                         .arg(n + 1)
                         .arg(attemptCount)
+                        .arg(static_cast<int>(attempt.kind))
                         .arg(QString::fromStdString(attempt.adamId))
                         .arg(attempt.isLibrary)
                         .arg(licResp.statusCode)
@@ -515,7 +596,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         // The CDM build is the other known cause of refused Apple licenses
         // (4.10.3050.0 was broken), so name it in the only channel the user has.
         reason += QStringLiteral(" [%1 Versuche, CDM %2]")
-                      .arg(attemptCount)
+                      .arg(attemptsMade)
                       .arg(QString::fromStdString(cdm_->cdmVersion()));
         cdm_->closeSession(session->cdmSessionId);
         // A refused license must not leave the user with silence: play the
@@ -530,7 +611,8 @@ void AudioPlayer::playAppleTrack(const QString& songId,
 
       if (winningIndex >= 0) {
         // Start from the combination that worked for the rest of the session.
-        licenseVariantHint_.store(winningIndex, std::memory_order_relaxed);
+        licenseVariantHint_.store(static_cast<int>(attempts[static_cast<size_t>(winningIndex)].kind),
+                                  std::memory_order_relaxed);
       }
 
       const QByteArray licBytes = QByteArray::fromBase64(licB64.toLatin1());

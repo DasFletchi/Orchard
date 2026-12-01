@@ -52,6 +52,27 @@ high/prog.m3u8
   assert(masterKeys[0].psshBox.size() == 52);
   assert(masterKeys[0].uri.rfind("data:text/plain", 0) == 0);
 
+  // 1b2. Web playback often names its Widevine key without a KEYFORMAT; only
+  // the `cenc` scheme of the init segment makes that key usable.
+  const std::string untyped = R"(#EXTM3U
+#EXT-X-KEY:METHOD=ISO-23001-7,URI="data:text/plain;base64,AAAAOHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAABQIARIQESIzRFVmd4iZqrvM3e7/AA=="
+#EXTINF:6.000,
+seg0.m4s
+#EXT-X-ENDLIST
+)";
+  const auto untypedPlaylist = orchard::HlsPlaylist::parseMediaPlaylist(
+      untyped, "https://example.com/music/prog.m3u8");
+  assert(untypedPlaylist.widevineKeys.empty());
+  assert(untypedPlaylist.untypedKeys.size() == 1);
+  assert(untypedPlaylist.untypedKeys[0].untyped);
+  assert(untypedPlaylist.untypedKeys[0].psshBox.size() == 52);
+  assert(untypedPlaylist.untypedKeys[0].uri.rfind("data:text/plain", 0) == 0);
+  // A FairPlay key names its KEYFORMAT and must stay out of the untyped bucket.
+  assert(orchard::HlsPlaylist::parseUntypedKeys(
+             "#EXT-X-KEY:METHOD=SAMPLE-AES,KEYFORMAT=\"com.apple.streamingkeydelivery\","
+             "URI=\"skd://AAAA\"")
+             .empty());
+
   // 1c. A KID from `tenc` becomes a valid 52-byte Widevine PSSH.
   const std::vector<uint8_t> kid = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
                                     0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00};

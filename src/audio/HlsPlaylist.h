@@ -18,6 +18,10 @@ struct HlsKeyInfo {
   std::string keyFormat;
   std::string uri;
   std::vector<uint8_t> psshBox;
+  /// True for a CENC key that names no key system (`METHOD=ISO-23001-7` or
+  /// `SAMPLE-AES-CTR` without KEYFORMAT). Web playback often signals its
+  /// Widevine asset that way; FairPlay always names its KEYFORMAT.
+  bool untyped = false;
 };
 
 struct HlsMediaPlaylist {
@@ -27,6 +31,9 @@ struct HlsMediaPlaylist {
   uint64_t initByteLength = 0;
   double totalDurationSec = 0.0;
   std::vector<HlsKeyInfo> widevineKeys;
+  /// `METHOD=ISO-23001-7`/`SAMPLE-AES-CTR` keys without a KEYFORMAT. Only
+  /// usable when the init segment says `cenc`, never for a `cbcs` stream.
+  std::vector<HlsKeyInfo> untypedKeys;
   std::vector<HlsSegment> segments;
 };
 
@@ -49,6 +56,11 @@ class HlsPlaylist {
   /// master or media playlist. Apple puts the PSSH of a track into the master's
   /// session key, so parsing only the media playlist loses it.
   static std::vector<HlsKeyInfo> parseWidevineKeys(const std::string& m3u8Text);
+
+  /// Collects CENC keys that carry no KEYFORMAT. Apple's web playback uses
+  /// these for Widevine, but they are ambiguous until the init segment proves
+  /// the `cenc` scheme, so they are kept apart from `widevineKeys`.
+  static std::vector<HlsKeyInfo> parseUntypedKeys(const std::string& m3u8Text);
 
   /// Wraps a 16-byte KID into the 52-byte Widevine PSSH box MusicKit uses.
   /// Lets playback start when the stream carries the key only in `tenc`.

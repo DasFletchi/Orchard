@@ -65,6 +65,26 @@ std::vector<uint8_t> decodeWidevineKeyUri(const std::string& uri) {
   return {};
 }
 
+bool isCencMethod(const std::string& method) {
+  return method.find("ISO-23001-7") != std::string::npos ||
+         method.find("SAMPLE-AES-CTR") != std::string::npos;
+}
+
+void appendUntypedKey(const std::string& line, std::vector<HlsKeyInfo>* out) {
+  if (!isCencMethod(extractAttr(line, "METHOD"))) return;
+  const std::string fmt = extractAttr(line, "KEYFORMAT");
+  // A named key format belongs to Widevine, PlayReady or FairPlay, not here.
+  if (!fmt.empty() && fmt != "identity") return;
+  const std::string uri = extractAttr(line, "URI");
+  if (uri.empty()) return;
+  HlsKeyInfo k;
+  k.keyFormat = "untyped";
+  k.uri = uri;
+  k.psshBox = decodeWidevineKeyUri(uri);
+  k.untyped = true;
+  if (!k.psshBox.empty()) out->push_back(std::move(k));
+}
+
 void appendWidevineKey(const std::string& line, std::vector<HlsKeyInfo>* out) {
   const std::string fmt = extractAttr(line, "KEYFORMAT");
   const std::string uri = extractAttr(line, "URI");
@@ -136,6 +156,7 @@ HlsMediaPlaylist HlsPlaylist::parseMediaPlaylist(const std::string& m3u8Text,
   std::string line;
 
   out.widevineKeys = parseWidevineKeys(m3u8Text);
+  out.untypedKeys = parseUntypedKeys(m3u8Text);
 
   double pendingDur = 0.0;
   bool pendingRange = false;
@@ -189,6 +210,19 @@ std::vector<HlsKeyInfo> HlsPlaylist::parseWidevineKeys(const std::string& m3u8Te
     line = trim(line);
     if (line.rfind("#EXT-X-KEY:", 0) == 0 || line.rfind("#EXT-X-SESSION-KEY:", 0) == 0) {
       appendWidevineKey(line, &keys);
+    }
+  }
+  return keys;
+}
+
+std::vector<HlsKeyInfo> HlsPlaylist::parseUntypedKeys(const std::string& m3u8Text) {
+  std::vector<HlsKeyInfo> keys;
+  std::istringstream ss(m3u8Text);
+  std::string line;
+  while (std::getline(ss, line)) {
+    line = trim(line);
+    if (line.rfind("#EXT-X-KEY:", 0) == 0 || line.rfind("#EXT-X-SESSION-KEY:", 0) == 0) {
+      appendUntypedKey(line, &keys);
     }
   }
   return keys;

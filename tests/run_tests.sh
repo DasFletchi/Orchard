@@ -16,8 +16,9 @@ g++ -std=c++20 -O2 -Wall -Wextra -Ithird_party/cdm -Isrc/audio \
 g++ -std=c++20 -O2 -Wall -Wextra -fPIC -I/usr/include/qt6 -I/usr/include/qt6/QtCore \
   $GST_CFLAGS -Ithird_party/cdm -Isrc -Isrc/audio -Isrc/core \
   build/moc_test_AudioPlayer.cpp src/core/HttpClient.cpp src/audio/WidevineCdmHost.cpp \
-  src/audio/Mp4Decryptor.cpp src/audio/HlsPlaylist.cpp src/audio/AudioPlayer.cpp \
-  tests/test_audio_pipeline.cpp -lQt6Core $GST_LIBS -ldl -pthread -o build/test_audio_pipeline
+  src/audio/Mp4Decryptor.cpp src/audio/HlsPlaylist.cpp src/audio/WidevineLicense.cpp \
+  src/audio/AudioPlayer.cpp tests/test_audio_pipeline.cpp -lQt6Core $GST_LIBS -ldl -pthread \
+  -o build/test_audio_pipeline
 
 "$MOC" src/core/TokenStore.h -o build/moc_test_TokenStore.cpp
 "$MOC" src/core/AppleMusicClient.h -o build/moc_test_AppleMusicClient.cpp
