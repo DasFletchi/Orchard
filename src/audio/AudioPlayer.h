@@ -4,6 +4,7 @@
 #include <QString>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -107,6 +108,11 @@ class AudioPlayer final : public QObject {
   /// systematic refusal cannot retry every track against Apple's rate-limited
   /// endpoint. The first attempt of a track is never skipped.
   std::atomic<int> licenseRetryBudget_{12};
+  /// A pipeline that is PLAYING but whose audio clock never advances is silent:
+  /// report it instead of leaving the vinyl spinning forever.
+  qint64 watchdogPosMs_ = -1;
+  std::chrono::steady_clock::time_point watchdogSince_{};
+  bool watchdogReported_ = false;
   std::thread worker_;
   QTimer* pollTimer_ = nullptr;
 };
