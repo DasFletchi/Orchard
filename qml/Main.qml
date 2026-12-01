@@ -686,28 +686,39 @@ Window {
                 onCloseRequested: win.enjoyMode = false
             }
 
-            // Transient non-intrusive toast notification
+            // Transient non-intrusive toast notification. A refused license
+            // names the id, the PSSH source and the CDM build, so the pill grows
+            // with its text (up to three wrapped lines) instead of trimming the
+            // one diagnostic the user can report.
             Rectangle {
                 visible: app.statusMessage !== ""
                 anchors.bottom: parent.bottom
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottomMargin: 14
-                implicitWidth: Math.min(parent.width - 32, toastTxt.implicitWidth + 28)
-                height: 34
+                implicitWidth: toastTxt.width + 28
+                implicitHeight: toastTxt.implicitHeight + 18
                 radius: Theme.radiusMd
                 color: Theme.surfaceActive
                 border.width: 1
                 border.color: Theme.border
                 z: 40
 
+                TextMetrics {
+                    id: toastMetrics
+                    font: toastTxt.font
+                    text: app.statusMessage
+                }
+
                 Text {
                     id: toastTxt
                     anchors.centerIn: parent
-                    width: parent.width - 20
+                    width: Math.min(toastMetrics.advanceWidth, win.width - 60)
                     horizontalAlignment: Text.AlignHCenter
                     text: app.statusMessage
                     color: Theme.text
                     font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
                     elide: Text.ElideRight
                 }
             }

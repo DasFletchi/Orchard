@@ -9,6 +9,7 @@
 #include <QMetaObject>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QUrl>
 #include <QTimer>
 
 #include <gst/app/gstappsrc.h>
@@ -352,13 +353,11 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     // file, which is not DRM protected and must never cost a license request.
     QString directUrl;
     QString directExtension;
-    int assetCount = 0;
     const QJsonArray assets = songObj.value(QStringLiteral("assets")).toArray();
     for (const auto& a : assets) {
       const QJsonObject ao = a.toObject();
       const QString u = ao.value(QStringLiteral("URL")).toString();
       if (u.isEmpty()) continue;
-      ++assetCount;
       if (u.contains(QStringLiteral(".m3u8"))) {
         if (playlistUrl.isEmpty()) playlistUrl = u;
         continue;
@@ -370,6 +369,11 @@ void AudioPlayer::playAppleTrack(const QString& songId,
                               .value(QStringLiteral("fileExtension"))
                               .toString()
                               .toLower();
+        if (directExtension.isEmpty()) {
+          const QString path = QUrl(directUrl).path();
+          const int dot = path.lastIndexOf(QLatin1Char('.'));
+          if (dot >= 0) directExtension = path.mid(dot + 1).toLower();
+        }
       }
     }
 
@@ -378,7 +382,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     // asset of a catalog row, an unknown extension — keeps the HLS path, so a
     // strange response can never be played as a raw stream by accident.
     const bool uploadAsset =
-        requestWasLibrary && assetCount == 1 && !directUrl.isEmpty() &&
+        requestWasLibrary && assets.size() == 1 && !directUrl.isEmpty() &&
         directUrl.startsWith(QStringLiteral("https://")) &&
         (directExtension == QStringLiteral("mp3") ||
          directExtension == QStringLiteral("m4a") ||
@@ -550,7 +554,9 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       // combination on the next title.
       int startIndex = 0;
       const int hintKind = licenseVariantHint_.load(std::memory_order_relaxed);
-      for (int i = 0; i < attemptCount; ++i) {
+      // Search the whole list: with retries exhausted only the hinted variant
+      // is sent, and it must not degrade to the first one.
+      for (int i = 0; i < static_cast<int>(attempts.size()); ++i) {
         if (static_cast<int>(attempts[static_cast<size_t>(i)].kind) == hintKind) {
           startIndex = i;
           break;
@@ -643,9 +649,11 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       }
 
       if (winningIndex >= 0) {
-        // Start from the combination that worked for the rest of the session.
+        // Start from the combination that worked for the rest of the session,
+        // and give the retry budget back: a working endpoint earns variants.
         licenseVariantHint_.store(static_cast<int>(attempts[static_cast<size_t>(winningIndex)].kind),
                                   std::memory_order_relaxed);
+        licenseRetryBudget_.store(12, std::memory_order_relaxed);
       }
 
       const QByteArray licBytes = QByteArray::fromBase64(licB64.toLatin1());

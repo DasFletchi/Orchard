@@ -992,7 +992,10 @@ QString AppController::formatTime(qint64 ms) const {
 void AppController::showStatus(const QString& msg) {
   statusMessage_ = msg;
   emit statusMessageChanged();
-  QTimer::singleShot(4500, this, [this, msg]() {
+  // A license diagnosis is longer than a normal status line and needs to stay
+  // on screen long enough to read and copy.
+  const int visibleMs = msg.size() > 80 ? 9000 : 4500;
+  QTimer::singleShot(visibleMs, this, [this, msg]() {
     if (statusMessage_ == msg) {
       clearStatusMessage();
     }
