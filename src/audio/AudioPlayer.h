@@ -109,7 +109,9 @@ class AudioPlayer final : public QObject {
   /// endpoint. The first attempt of a track is never skipped.
   std::atomic<int> licenseRetryBudget_{12};
   /// A pipeline that is PLAYING but whose audio clock never advances is silent:
-  /// report it instead of leaving the vinyl spinning forever.
+  /// report it instead of leaving the vinyl spinning forever. The watchdog only
+  /// fires once the worker really handed audio to the pipeline.
+  std::atomic<uint64_t> buffersPushed_{0};
   qint64 watchdogPosMs_ = -1;
   std::chrono::steady_clock::time_point watchdogSince_{};
   bool watchdogReported_ = false;

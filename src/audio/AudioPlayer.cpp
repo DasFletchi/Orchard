@@ -195,6 +195,7 @@ void AudioPlayer::setState(PlaybackState s) {
     watchdogPosMs_ = -1;
     watchdogReported_ = false;
     watchdogSince_ = std::chrono::steady_clock::now();
+    buffersPushed_.store(0, std::memory_order_relaxed);
   }
   if (pollTimer_) {
     if (s == PlaybackState::Playing || s == PlaybackState::Loading) {
@@ -731,7 +732,10 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
     return cancel.load(std::memory_order_relaxed) ||
            gen != generation_.load(std::memory_order_relaxed);
   };
-  auto fail = [this](const QString& reason) {
+  auto fail = [this, &aborted](const QString& reason) {
+    // A track switch cancels the worker; its late decryption result must not
+    // stop the track that already replaced it.
+    if (aborted()) return;
     QMetaObject::invokeMethod(this, [this, reason] {
       setState(PlaybackState::Stopped);
       emit errorOccurred(reason);
@@ -816,6 +820,7 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
         if (!aborted()) pushFailed = true;
         break;
       }
+      buffersPushed_.fetch_add(1, std::memory_order_relaxed);
     }
     gst_object_unref(appsrcRef);
 
@@ -852,8 +857,8 @@ void AudioPlayer::playDirectUrl(const QString& url) {
 bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConfig,
                                    uint32_t sampleRate,
                                    uint16_t channels) {
-  std::lock_guard<std::mutex> lock(gstMutex_);
-
+  // No lock here: the handles are assigned in one scoped block below, and the
+  // state change must not run under gstMutex_ (the UI polls the pipeline).
   GstElement* pipeline = gst_pipeline_new("orchard-audio");
   GstElement* appsrc = gst_element_factory_make("appsrc", "src");
   GstElement* parse = gst_element_factory_make("aacparse", "parse");
@@ -907,7 +912,6 @@ bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConf
 }
 
 bool AudioPlayer::setupUriPipeline(const QString& uri) {
-  std::lock_guard<std::mutex> lock(gstMutex_);
   GstElement* pipeline = gst_pipeline_new("orchard-preview");
   GstElement* src = gst_element_factory_make("uridecodebin", "src");
   GstElement* conv = gst_element_factory_make("audioconvert", "conv");
@@ -1109,11 +1113,16 @@ void AudioPlayer::pollBusAndPosition() {
         watchdogPosMs_ = pos;
         watchdogSince_ = now;
         watchdogReported_ = false;
-      } else if (!watchdogReported_ &&
+      } else if (buffersPushed_.load(std::memory_order_relaxed) > 0 && !watchdogReported_ &&
                  std::chrono::duration_cast<std::chrono::milliseconds>(now - watchdogSince_)
                          .count() > 8000) {
         watchdogReported_ = true;
         gst_object_unref(busOwner);
+        // Cancel without joining (the worker may be in a bounded request), then
+        // really stop the sink so the UI and the sound agree.
+        generation_.fetch_add(1, std::memory_order_relaxed);
+        cancelFlag_.store(true, std::memory_order_relaxed);
+        teardownPipeline();
         setState(PlaybackState::Stopped);
         emit errorOccurred(QStringLiteral(
             "Audioausgabe liefert keinen Ton (GStreamer/PipeWire) – bitte Ausgabegerät prüfen."));
