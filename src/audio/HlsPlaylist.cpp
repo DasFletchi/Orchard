@@ -50,27 +50,9 @@ bool parseByteRange(const std::string& val, uint64_t& lastEnd, uint64_t* offset,
 }
 
 std::vector<uint8_t> decodeWidevineKeyUri(const std::string& uri) {
-  // Apple Music either embeds `data:text/plain;base64,<pssh_or_kid>` or `skd://<base64_kid>`.
-  const size_t b64Pos = uri.find("base64,");
-  std::string b64;
-  if (b64Pos != std::string::npos) {
-    b64 = uri.substr(b64Pos + 7);
-  } else if (uri.rfind("skd://", 0) == 0) {
-    b64 = uri.substr(6);
-  } else {
-    return {};
-  }
-
-  // This is a URL attribute: tolerate the URL-safe alphabet and percent escapes.
-  for (char& c : b64) {
-    if (c == '-') {
-      c = '+';
-    } else if (c == '_') {
-      c = '/';
-    }
-  }
-  const QByteArray decoded = QByteArray::fromPercentEncoding(QByteArray::fromStdString(b64));
-  const QByteArray raw = QByteArray::fromBase64(decoded);
+  const std::string b64 = HlsPlaylist::keyUriPayload(uri);
+  if (b64.empty()) return {};
+  const QByteArray raw = QByteArray::fromBase64(QByteArray::fromStdString(b64));
   if (raw.size() >= 32 && raw.mid(4, 4) == "pssh") {
     return std::vector<uint8_t>(reinterpret_cast<const uint8_t*>(raw.constData()),
                                 reinterpret_cast<const uint8_t*>(raw.constData()) + raw.size());
@@ -213,10 +195,50 @@ std::vector<HlsKeyInfo> HlsPlaylist::parseWidevineKeys(const std::string& m3u8Te
 }
 
 std::string HlsPlaylist::keyUriPayload(const std::string& uri) {
+  // Apple Music names a key either as `data:…;base64,<payload>` or as
+  // `skd://<payload>`.
   const size_t b64Pos = uri.find("base64,");
-  if (b64Pos != std::string::npos) return uri.substr(b64Pos + 7);
-  if (uri.rfind("skd://", 0) == 0) return uri.substr(6);
-  return {};
+  std::string payload;
+  if (b64Pos != std::string::npos) {
+    payload = uri.substr(b64Pos + 7);
+  } else if (uri.rfind("skd://", 0) == 0) {
+    payload = uri.substr(6);
+  } else {
+    return {};
+  }
+
+  // The URI is a URL attribute: tolerate the URL-safe alphabet and percent
+  // escapes, and hand back standard base64 that can be sent to Apple and
+  // decoded here alike. `QByteArray::fromPercentEncoding` is not used because
+  // it also turns '+' into a space, which would corrupt the payload.
+  std::string normalized;
+  normalized.reserve(payload.size());
+  auto hexValue = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  for (size_t i = 0; i < payload.size(); ++i) {
+    const char c = payload[i];
+    if (c == '%' && i + 2 < payload.size()) {
+      const int hi = hexValue(payload[i + 1]);
+      const int lo = hexValue(payload[i + 2]);
+      if (hi >= 0 && lo >= 0) {
+        normalized.push_back(static_cast<char>(hi * 16 + lo));
+        i += 2;
+        continue;
+      }
+    }
+    if (c == '-') {
+      normalized.push_back('+');
+    } else if (c == '_') {
+      normalized.push_back('/');
+    } else {
+      normalized.push_back(c);
+    }
+  }
+  return normalized;
 }
 
 std::vector<uint8_t> HlsPlaylist::psshFromKeyId(const std::vector<uint8_t>& keyId) {

@@ -19,6 +19,7 @@ HEADERS += \
     $$PWD/src/audio/HlsPlaylist.h \
     $$PWD/src/audio/Mp4Decryptor.h \
     $$PWD/src/audio/WidevineCdmHost.h \
+    $$PWD/src/audio/WidevineLicense.h \
     $$PWD/src/core/AppleMusicClient.h \
     $$PWD/src/core/HttpClient.h \
     $$PWD/src/core/LocalCache.h \
@@ -34,6 +35,7 @@ SOURCES += \
     $$PWD/src/audio/HlsPlaylist.cpp \
     $$PWD/src/audio/Mp4Decryptor.cpp \
     $$PWD/src/audio/WidevineCdmHost.cpp \
+    $$PWD/src/audio/WidevineLicense.cpp \
     $$PWD/src/core/AppleMusicClient.cpp \
     $$PWD/src/core/HttpClient.cpp \
     $$PWD/src/core/LocalCache.cpp \
