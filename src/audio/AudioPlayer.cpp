@@ -935,9 +935,25 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
 
 void AudioPlayer::playDirectUrl(const QString& url) {
   cancelWorker();
+  startPreview(url);
+}
+
+void AudioPlayer::startPreview(const QString& url) {
+  // A preview replaces the full track completely: without dropping the old
+  // session, seekMs() would take the HLS branch and silently do nothing, and the
+  // Widevine session would stay open until the next track.
+  {
+    std::lock_guard<std::mutex> lock(sessionMutex_);
+    if (activeSession_ && !activeSession_->cdmSessionId.empty()) {
+      cdm_->closeSession(activeSession_->cdmSessionId);
+    }
+    activeSession_.reset();
+  }
   teardownPipeline();
   seekBaseMs_.store(0, std::memory_order_relaxed);
   durationMs_ = 0;
+  emit durationChanged(0);
+  emit positionChanged(0);
 
   if (!setupUriPipeline(url)) {
     setState(PlaybackState::Stopped);
@@ -1224,7 +1240,10 @@ void AudioPlayer::fallBackFromDecoder(const QString& reason) {
   if (preview.isEmpty()) return;
   qualityLabel_ = QStringLiteral("Preview");
   emit qualityChanged(qualityLabel_);
-  playDirectUrl(preview);
+  // No cancelWorker() here: it joins the worker on the UI thread and would
+  // freeze the window until a cancelled request returns. The generation bump in
+  // stopWithError already makes the worker's late results harmless.
+  startPreview(preview);
 }
 
 void AudioPlayer::stopWithError(const QString& reason) {
@@ -1278,7 +1297,7 @@ void AudioPlayer::pollBusAndPosition() {
       if (waitedMs > 5000 && decoded == 0) {
         reason = QStringLiteral(
             "Der Decoder liefert keine Audiodaten (AAC/Entschlüsselung) – Vorschau läuft.");
-      } else if (inspectedNs >= 6000000000ULL && silentNs >= inspectedNs) {
+      } else if (inspectedNs >= 8000000000ULL && silentNs >= inspectedNs) {
         reason = QStringLiteral(
             "Der Decoder liefert nur Stille (AAC/Entschlüsselung) – Vorschau läuft.");
       }

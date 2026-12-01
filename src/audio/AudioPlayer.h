@@ -91,6 +91,10 @@ class AudioPlayer final : public QObject {
                         uint32_t sampleRate,
                         uint16_t channels);
   bool setupUriPipeline(const QString& uri);
+  /// Starts a preview/direct stream without joining a running worker: used by
+  /// the decode fallback, which must not block the UI on a cancelled request.
+  /// Also closes the full-track CDM session so seeking targets the preview.
+  void startPreview(const QString& uri);
   void teardownPipeline();
   /// Stops sound, playback state and worker together, then reports why. Every
   /// failure while audio may already be queued goes through here so the UI and
