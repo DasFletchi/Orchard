@@ -65,7 +65,11 @@ GstPadProbeReturn inspectSinkBuffer(GstPad* pad, GstPadProbeInfo* info, gpointer
   if (stats->buffers.fetch_add(1, std::memory_order_relaxed) == 0) {
     traceStream(QStringLiteral("first decoded buffer reached the sink"));
   }
-  if (stats->inspected.load(std::memory_order_relaxed) >= 240) return GST_PAD_PROBE_OK;
+  // Time budget, not a buffer count: decoder buffers vary in size, and the
+  // silence branch needs 8 s of inspected PCM to be reachable at all.
+  if (stats->inspectedNs.load(std::memory_order_relaxed) >= 12000000000ULL) {
+    return GST_PAD_PROBE_OK;
+  }
 
   GstBuffer* buf = GST_PAD_PROBE_INFO_BUFFER(info);
   if (!buf) return GST_PAD_PROBE_OK;
@@ -121,7 +125,6 @@ GstPadProbeReturn inspectSinkBuffer(GstPad* pad, GstPadProbeInfo* info, gpointer
     gst_buffer_unmap(buf, &map);
     gst_caps_unref(caps);
     if (known) {
-      stats->inspected.fetch_add(1, std::memory_order_relaxed);
       stats->inspectedNs.fetch_add(ns, std::memory_order_relaxed);
       if (silent) stats->silentNs.fetch_add(ns, std::memory_order_relaxed);
     }
@@ -306,7 +309,6 @@ void AudioPlayer::startWorker(
   // must not inherit the previous track's evidence.
   buffersPushed_.store(0, std::memory_order_relaxed);
   decodeStats_.buffers.store(0, std::memory_order_relaxed);
-  decodeStats_.inspected.store(0, std::memory_order_relaxed);
   decodeStats_.inspectedNs.store(0, std::memory_order_relaxed);
   decodeStats_.silentNs.store(0, std::memory_order_relaxed);
   decodeSince_ = std::chrono::steady_clock::time_point{};

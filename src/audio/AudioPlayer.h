@@ -76,7 +76,6 @@ class AudioPlayer final : public QObject {
   /// guessed.
   struct DecodeStats {
     std::atomic<uint64_t> buffers{0};
-    std::atomic<uint64_t> inspected{0};
     std::atomic<uint64_t> inspectedNs{0};
     std::atomic<uint64_t> silentNs{0};
   };
