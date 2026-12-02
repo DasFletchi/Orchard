@@ -85,7 +85,7 @@ Window {
             }
             if (win.enjoyMode && !app.hasActiveTrack) win.enjoyMode = false
 
-            if (app.signedIn && win.currentPage === "discover") app.loadDiscover()
+            if (win.currentPage === "discover") app.loadDiscover()
         }
     }
 
@@ -133,6 +133,14 @@ Window {
 
     function toggleDrawer(tab) {
         drawerTab = (drawerTab === tab) ? "" : tab
+    }
+
+    function startSignIn() {
+        if (app.authHelperAvailable) {
+            app.loginWithApple()
+        } else {
+            settingsOpen = true
+        }
     }
 
     function toggleFullscreen() {
@@ -244,7 +252,7 @@ Window {
                     onNavSelected: (navId) => win.navigateTo(navId)
                     onPlaylistOpened: (col) => win.openCollectionItem(col)
                     onSettingsClicked: win.settingsOpen = true
-                    onLoginClicked: app.loginWithApple()
+                    onLoginClicked: win.startSignIn()
                 }
 
                 // Center Column: Header Bar + Optional Tiny Top Strip + Active Page
@@ -451,6 +459,7 @@ Window {
                             onLoaded: {
                                 item.stationPlayed.connect(function(s) { app.playRecommendation(s) })
                                 item.categoryOpened.connect(function(c) { win.openCategory(c) })
+                                item.loginRequested.connect(function() { win.startSignIn() })
                             }
                         }
 
@@ -467,7 +476,7 @@ Window {
                             onRetryRequested: app.refreshAll()
                             onCollectionOpened: (c) => win.openCollectionItem(c)
                             onCollectionPlayNow: (c) => win.openCollectionItem(c)
-                            onLoginRequested: app.loginWithApple()
+                            onLoginRequested: win.startSignIn()
                         }
 
                         Loader {

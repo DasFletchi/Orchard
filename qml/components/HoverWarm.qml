@@ -10,6 +10,11 @@ Item {
 
     signal warmed()
 
+    function stop() {
+        dwell.stop()
+        retry.stop()
+    }
+
     visible: false
     width: 0
     height: 0
