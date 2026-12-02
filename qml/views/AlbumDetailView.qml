@@ -37,6 +37,10 @@ Item {
         bottomMargin: 32
         visible: !root.loading
         model: root.trackList
+        // Long albums playlists scroll smoothly only when delegates are
+        // recycled instead of rebuilt for every title entering the viewport.
+        reuseItems: true
+        cacheBuffer: 800
         ScrollBar.vertical: AppScrollBar { orientation: Qt.Vertical }
 
         header: ColumnLayout {
@@ -120,7 +124,16 @@ Item {
                                     font.weight: Font.DemiBold
                                 }
                             }
-                            HoverHandler { id: pHov }
+                            HoverHandler {
+                                id: pHov
+                                // Warm the first title while the pointer is
+                                // still on the button, not after the click has
+                                // already started a cold licence round trip.
+                                onHoveredChanged: {
+                                    if (pHov.hovered && root.trackList.length > 0)
+                                        app.prefetchTrack(root.trackList[0])
+                                }
+                            }
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor

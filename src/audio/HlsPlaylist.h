@@ -38,6 +38,25 @@ struct HlsMediaPlaylist {
  */
 class HlsPlaylist {
  public:
+  /// What protects a playlist's media. `None` means clear; `Widevine` is the
+  /// CENC/ISO-23001-7 family this app can license; `Unsupported` covers
+  /// FairPlay (SAMPLE-AES / identity) and AES-128, which no Widevine CDM can
+  /// decrypt. A playlist carrying both a Widevine and a FairPlay key counts as
+  /// Widevine.
+  enum class KeyKind { None, Widevine, Unsupported };
+
+  /// Classifies every EXT-X-KEY / EXT-X-SESSION-KEY of a master or media
+  /// playlist. Apple's webPlayback response lists several assets for one track:
+  /// the first can be FairPlay while a later one is Widevine, so callers must
+  /// inspect the playlist instead of trusting asset order.
+  static KeyKind keyKind(const std::string& m3u8Text);
+
+  /// Apple's webPlayback assets list the same song as FairPlay (cbcp/ibhp)
+  /// and CENC (ctrp). Probe the CENC manifest first: only that family can be
+  /// licensed by Widevine, and skipping the FairPlay fetch saves one CDN round
+  /// trip on every cold playback start. Higher is preferred.
+  static int assetPreference(const std::string& flavor, const std::string& url);
+
   /// Picks the best AAC / audio stream URL from an HLS master playlist, or returns
   /// empty if the input is already a media playlist. Optionally reports the
   /// selected variant's BANDWIDTH so the UI can name the real bitrate.

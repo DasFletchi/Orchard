@@ -12,6 +12,8 @@ Item {
         clip: true
         spacing: 2
         model: app.queue
+        reuseItems: true
+        cacheBuffer: 800
         ScrollBar.vertical: AppScrollBar { orientation: Qt.Vertical }
 
         delegate: Rectangle {
@@ -33,6 +35,7 @@ Item {
                     Layout.preferredWidth: 32
                     Layout.preferredHeight: 32
                     cornerRadius: 4
+                    animated: false
                     source: modelData.artworkUrl || ""
                 }
 

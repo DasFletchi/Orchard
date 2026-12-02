@@ -159,6 +159,8 @@ Rectangle {
                 clip: true
                 spacing: 2
                 model: app.libraryPlaylists
+                reuseItems: true
+                cacheBuffer: 400
                 ScrollBar.vertical: AppScrollBar { orientation: Qt.Vertical }
 
                 delegate: Rectangle {

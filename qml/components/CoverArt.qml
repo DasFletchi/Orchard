@@ -7,6 +7,10 @@ Rectangle {
     property int cornerRadius: Theme.radiusMd
     property bool interactive: false
     property bool hovered: hoverHandler.hovered
+    // Rows and tiles disable the fade: starting a 180 ms opacity animation
+    // for every cover that scrolls into view adds GUI work exactly while the
+    // view is moving. Hero covers keep the soft fade.
+    property bool animated: true
 
     color: Theme.surface
     radius: cornerRadius
@@ -28,7 +32,10 @@ Rectangle {
         sourceSize: Qt.size(Math.min(900, Math.max(64, width * 2)),
                             Math.min(900, Math.max(64, height * 2)))
         opacity: status === Image.Ready ? 1.0 : 0.0
-        Behavior on opacity { NumberAnimation { duration: 180 } }
+        Behavior on opacity {
+            enabled: root.animated
+            NumberAnimation { duration: 180 }
+        }
     }
 
     // Minimal crisp fallback tile while artwork loads

@@ -17,6 +17,11 @@ Item {
         topMargin: 24
         bottomMargin: 32
         model: root.songs
+        // Reuse row delegates and build a screen ahead while flicking, so a
+        // fast scroll does not create a fresh RowLayout per title on the GUI
+        // thread for every frame.
+        reuseItems: true
+        cacheBuffer: 800
         ScrollBar.vertical: AppScrollBar { orientation: Qt.Vertical }
 
         header: RowLayout {
@@ -59,7 +64,8 @@ Item {
         anchors.rightMargin: 24
         anchors.topMargin: 80
         spacing: 8
-        visible: root.songs.length === 0 && app.libraryLoading && !app.libraryError
+        visible: root.songs.length === 0 && (app.libraryLoading || app.songsLoading)
+                 && !app.libraryError && !app.songsError
 
         Text {
             width: parent.width
@@ -90,7 +96,7 @@ Item {
         anchors.centerIn: parent
         width: Math.min(380, parent.width - 48)
         spacing: 12
-        visible: root.songs.length === 0 && app.libraryError
+        visible: root.songs.length === 0 && (app.libraryError || app.songsError)
 
         Text {
             Layout.fillWidth: true
@@ -141,7 +147,8 @@ Item {
         width: Math.min(380, parent.width - 48)
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
-        visible: root.songs.length === 0 && !app.libraryLoading && !app.libraryError
+        visible: root.songs.length === 0 && !app.libraryLoading && !app.songsLoading
+                 && !app.libraryError && !app.songsError
         text: app.signedIn
               ? (app.songsLoaded ? "Noch keine Titel in deiner Mediathek." : "Keine Titel geladen.")
               : "Bitte mit Apple Music anmelden, um deine Titel zu sehen."

@@ -3,6 +3,8 @@
 #include <QObject>
 #include <QString>
 
+class QSocketNotifier;
+
 namespace orchard {
 
 /**
@@ -20,6 +22,7 @@ class DiscordRpc final : public QObject {
   void setClientId(const QString& clientId);
   bool isEnabled() const { return enabled_; }
   QString clientId() const { return clientId_; }
+  QString statusText() const { return statusText_; }
 
   void updateListening(const QString& title,
                        const QString& artist,
@@ -30,16 +33,25 @@ class DiscordRpc final : public QObject {
                        bool playing);
   void clearActivity();
 
+ signals:
+  void statusChanged();
+
  private:
   bool ensureConnected();
   void disconnectSocket();
-  void drainSocket();
   bool sendFrame(uint32_t opcode, const QByteArray& jsonPayload);
+  bool readFrame(uint32_t* opcode, QByteArray* payload, int timeoutMs);
+  void onSocketReadable();
+  void setStatus(const QString& status);
 
   int fd_ = -1;
+  QSocketNotifier* notifier_ = nullptr;
   bool handshaken_ = false;
+  bool ready_ = false;
+  QByteArray pendingActivity_;
   bool enabled_ = true;
   QString clientId_;
+  QString statusText_ = QStringLiteral("Bereit");
   int nonce_ = 1;
 };
 

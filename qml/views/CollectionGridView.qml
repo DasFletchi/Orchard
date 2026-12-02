@@ -4,280 +4,201 @@ import QtQuick.Layouts
 import "../theme"
 import "../components"
 
-Flickable {
+Item {
     id: root
     property string heading: ""
     property string subheading: ""
     property string emptyText: ""
+    property string loadErrorText: "Mediathek konnte nicht geladen werden."
     property var collections: []
-    property var tracks: []
-    property var stations: []
     property bool showAuthBanner: false
     property bool loading: false
     property bool loadError: false
 
     signal collectionOpened(var collection)
-    signal stationPlayed(var station)
     signal retryRequested()
     signal collectionPlayNow(var collection)
-    signal trackPlayed(var list, int idx)
     signal loginRequested()
 
-    contentWidth: width
-    contentHeight: col.implicitHeight + 48
-    clip: true
-    boundsBehavior: Flickable.StopAtBounds
-    ScrollBar.vertical: AppScrollBar { orientation: Qt.Vertical }
+    readonly property int contentMargin: 24
+    readonly property int contentGap: 24
+    readonly property int contentWidth: Math.max(0, width - contentMargin * 2)
+    readonly property int cols: Math.max(2, Math.floor(contentWidth / 168))
+    readonly property int tileW: Math.max(96, Math.floor((contentWidth - (cols - 1) * 16) / cols))
 
-    readonly property int cols: Math.max(2, Math.floor((width - 48) / 168))
-    readonly property int tileW: Math.floor((width - 48 - (cols - 1) * 16) / cols)
+    // The old Flickable + Grid had to instantiate every tile (and every
+    // artwork request) up front. A ListView only creates the rows near the
+    // viewport, and recycles them while flicking. Each model entry is one
+    // visual row of at most `cols` tiles.
+    readonly property var collectionRows: {
+        const src = collections || []
+        const rows = []
+        for (let i = 0; i < src.length; i += cols)
+            rows.push(src.slice(i, i + cols))
+        return rows
+    }
 
-    ColumnLayout {
-        id: col
-        x: 24
-        y: 24
-        width: root.width - 48
-        spacing: 24
+    ListView {
+        id: list
+        // Keep the viewport full-page (old Flickable behaviour): the scrollbar
+        // stays in the 24 px gutter and wheel events over the margins scroll.
+        // Only the content is inset, not the scroll surface.
+        anchors.fill: parent
+        clip: true
+        topMargin: root.contentMargin
+        bottomMargin: root.contentMargin
+        leftMargin: root.contentMargin
+        rightMargin: root.contentMargin
+        model: root.collectionRows
+        spacing: root.contentGap
+        cacheBuffer: 400
+        reuseItems: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: AppScrollBar { orientation: Qt.Vertical }
 
-        // Clean Apple Music Login Callout when not signed in
-        Rectangle {
-            visible: root.showAuthBanner && !app.signedIn
-            Layout.fillWidth: true
-            height: bannerCol.implicitHeight + 24
-            radius: Theme.radiusMd
-            color: Theme.surface
-            border.width: 1
-            border.color: Theme.border
+        // ListView spacing does not add a gap after the header, so the header
+        // carries the same gap as bottom padding itself.
+        header: Item {
+            width: list.width - root.contentMargin * 2
+            height: headerColumn.implicitHeight + root.contentGap
 
-            RowLayout {
-                id: bannerCol
-                anchors.fill: parent
-                anchors.margins: 16
-                spacing: 12
+            ColumnLayout {
+                id: headerColumn
+                width: parent.width
+                height: implicitHeight
+                spacing: root.contentGap
 
-                ColumnLayout {
+                // Clean Apple Music login callout when not signed in.
+                SignInBanner {
+                    visible: root.showAuthBanner && !app.signedIn
+                    onLoginRequested: root.loginRequested()
+                }
+
+                // Heading
+                RowLayout {
+                    visible: root.collections.length > 0 || root.heading !== ""
                     Layout.fillWidth: true
-                    spacing: 2
                     Text {
                         Layout.fillWidth: true
-                        text: "Mit Apple Music verbinden"
+                        text: root.heading
                         color: Theme.text
-                        font.pixelSize: 15
-                        font.weight: Font.DemiBold
+                        font.pixelSize: 22
+                        font.weight: Font.Bold
+                        elide: Text.ElideRight
                     }
                     Text {
-                        Layout.fillWidth: true
-                        text: "Für deine Mediathek, Playlists, volle Tracks und Songtexte im Takt."
+                        visible: root.subheading !== ""
+                        text: root.subheading
                         color: Theme.textMuted
                         font.pixelSize: 13
-                        wrapMode: Text.WordWrap
                     }
+                }
+
+                // Loading skeletons instead of a blank page on first library sync.
+                Text {
+                    visible: root.loading && root.collections.length === 0
+                    text: "Wird geladen…"
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                }
+
+                Grid {
+                    visible: root.loading && root.collections.length === 0
+                    Layout.fillWidth: true
+                    columns: root.cols
+                    columnSpacing: 16
+                    rowSpacing: 24
+
+                    Repeater {
+                        model: root.cols * 2
+                        delegate: SkeletonTile { coverSize: root.tileW }
+                    }
+                }
+            }
+        }
+
+        delegate: Item {
+            width: list.width - root.contentMargin * 2
+            height: root.tileW + 44
+
+            Row {
+                width: parent.width
+                spacing: 16
+
+                Repeater {
+                    model: modelData
+                    delegate: AlbumCard {
+                        collection: modelData
+                        coverSize: root.tileW
+                        onOpened: root.collectionOpened(modelData)
+                        onPlayNow: root.collectionPlayNow(modelData)
+                    }
+                }
+            }
+        }
+
+        footer: ColumnLayout {
+            width: list.width - root.contentMargin * 2
+            spacing: root.contentGap
+
+            ColumnLayout {
+                visible: root.loadError && root.collections.length === 0
+                Layout.fillWidth: true
+                Layout.topMargin: 8
+                spacing: 12
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.loadErrorText
+                    color: Theme.textMuted
+                    font.pixelSize: 13
                 }
 
                 Rectangle {
-                    id: loginBtn
-                    implicitWidth: loginTxt.implicitWidth + 24
+                    id: libraryRetry
+                    implicitWidth: libraryRetryTxt.implicitWidth + 28
                     height: 32
                     radius: Theme.radiusSm
-                    color: loginHov.hovered ? Theme.accentFillHover : Theme.accentFill
+                    color: libraryRetryHover.hovered ? Theme.surfaceHover : Theme.surface
+                    border.width: 1
+                    border.color: Theme.border
                     activeFocusOnTab: true
+
                     Text {
-                        id: loginTxt
+                        id: libraryRetryTxt
                         anchors.centerIn: parent
-                        text: "Anmelden"
+                        text: "Erneut versuchen"
                         color: Theme.text
                         font.pixelSize: 13
-                        font.weight: Font.DemiBold
+                        font.weight: Font.Medium
                     }
-                    HoverHandler { id: loginHov }
+                    HoverHandler { id: libraryRetryHover }
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: root.loginRequested()
+                        onClicked: root.retryRequested()
                     }
                     Keys.onPressed: (event) => {
                         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                            root.loginRequested()
+                            root.retryRequested()
                             event.accepted = true
                         }
                     }
-                    FocusRing {
-                        target: loginBtn
-                        targetRadius: loginBtn.radius
-                        ringColor: Theme.focusRingOnAccent
-                    }
+                    FocusRing { target: libraryRetry; targetRadius: libraryRetry.radius }
                 }
             }
-        }
 
-        // Heading
-        RowLayout {
-            visible: root.collections.length > 0 || root.tracks.length > 0 || root.heading !== ""
-            Layout.fillWidth: true
             Text {
+                visible: root.emptyText !== ""
+                         && root.collections.length === 0
+                         && !root.loadError
+                         && !root.loading
                 Layout.fillWidth: true
-                text: root.heading
-                color: Theme.text
-                font.pixelSize: 22
-                font.weight: Font.Bold
-                elide: Text.ElideRight
-            }
-            Text {
-                visible: root.subheading !== ""
-                text: root.subheading
+                Layout.topMargin: 8
+                text: root.emptyText
                 color: Theme.textMuted
                 font.pixelSize: 13
             }
-        }
-
-        // Endless Apple Music mixes (Favoriten-Mix, Chill-Mix, personal station).
-        CollectionShelf {
-            visible: root.stations.length > 0
-            title: "Für dich"
-            collections: root.stations
-            onCollectionOpened: (s) => root.stationPlayed(s)
-            onCollectionPlayNow: (s) => root.stationPlayed(s)
-        }
-
-        // Loading skeletons instead of a blank page on first library sync.
-        Text {
-            visible: root.loading && root.collections.length === 0
-            text: "Wird geladen…"
-            color: Theme.textMuted
-            font.pixelSize: 13
-        }
-
-        Grid {
-            visible: root.loading && root.collections.length === 0
-            Layout.fillWidth: true
-            columns: root.cols
-            columnSpacing: 16
-            rowSpacing: 24
-
-            Repeater {
-                model: root.cols * 2
-                delegate: SkeletonTile { coverSize: root.tileW }
-            }
-        }
-
-        // Responsive Cover Grid
-        Grid {
-            visible: root.collections.length > 0
-            Layout.fillWidth: true
-            columns: root.cols
-            columnSpacing: 16
-            rowSpacing: 24
-
-            Repeater {
-                model: root.collections
-                delegate: AlbumCard {
-                    collection: modelData
-                    coverSize: root.tileW
-                    onOpened: root.collectionOpened(modelData)
-                    onPlayNow: root.collectionPlayNow(modelData)
-                }
-            }
-        }
-
-        // Optional Top / Quick Tracks section
-        ColumnLayout {
-            visible: root.tracks.length > 0
-            Layout.fillWidth: true
-            spacing: 8
-
-            Rectangle {
-                Layout.fillWidth: true
-                height: 1
-                color: Theme.borderSubtle
-            }
-
-            Text {
-                Layout.topMargin: 4
-                text: "Beliebte Titel"
-                color: Theme.text
-                font.pixelSize: 15
-                font.weight: Font.DemiBold
-            }
-
-            Column {
-                id: trackCol
-                Layout.fillWidth: true
-                spacing: 2
-
-                Repeater {
-                    model: root.tracks
-                    delegate: TrackRow {
-                        trackData: modelData
-                        indexNumber: index + 1
-                        showCover: true
-                        showAlbum: root.width > 580
-                        isCurrent: app.currentTrack.id === modelData.id
-                        isPlaying: app.isPlaying
-                        onPlayClicked: root.trackPlayed(root.tracks, index)
-                        onQueueAddClicked: app.addToQueue(modelData)
-                    }
-                }
-            }
-        }
-
-        ColumnLayout {
-            visible: root.loadError && root.collections.length === 0
-            Layout.fillWidth: true
-            Layout.topMargin: 8
-            spacing: 12
-
-            Text {
-                Layout.fillWidth: true
-                text: "Mediathek konnte nicht geladen werden."
-                color: Theme.textMuted
-                font.pixelSize: 13
-            }
-
-            Rectangle {
-                id: libraryRetry
-                implicitWidth: libraryRetryTxt.implicitWidth + 28
-                height: 32
-                radius: Theme.radiusSm
-                color: libraryRetryHover.hovered ? Theme.surfaceHover : Theme.surface
-                border.width: 1
-                border.color: Theme.border
-                activeFocusOnTab: true
-
-                Text {
-                    id: libraryRetryTxt
-                    anchors.centerIn: parent
-                    text: "Erneut versuchen"
-                    color: Theme.text
-                    font.pixelSize: 13
-                    font.weight: Font.Medium
-                }
-                HoverHandler { id: libraryRetryHover }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.retryRequested()
-                }
-                Keys.onPressed: (event) => {
-                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                        root.retryRequested()
-                        event.accepted = true
-                    }
-                }
-                FocusRing { target: libraryRetry; targetRadius: libraryRetry.radius }
-            }
-        }
-
-        Text {
-            visible: root.emptyText !== ""
-                     && root.collections.length === 0
-                     && root.tracks.length === 0
-                     && !root.loadError
-                     && !root.loading
-            Layout.fillWidth: true
-            Layout.topMargin: 8
-            text: root.emptyText
-            color: Theme.textMuted
-            font.pixelSize: 13
         }
     }
 }

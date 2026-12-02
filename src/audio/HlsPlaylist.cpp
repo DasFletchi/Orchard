@@ -4,6 +4,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <locale>
 #include <sstream>
 
 namespace orchard {
@@ -180,7 +181,16 @@ HlsMediaPlaylist HlsPlaylist::parseMediaPlaylist(const std::string& m3u8Text,
       const size_t comma = line.find(',');
       const std::string num =
           comma == std::string::npos ? line.substr(8) : line.substr(8, comma - 8);
-      if (!num.empty()) pendingDur = std::stod(num);
+      if (!num.empty()) {
+        // std::stod follows the process C locale. On a German desktop Qt may
+        // install a comma-decimal locale, which parses "9.98458" as 9 and
+        // silently turns every seek into a 1 s-per-segment timeline error.
+        // Parse with the classic locale instead.
+        std::istringstream durStream(num);
+        durStream.imbue(std::locale::classic());
+        double parsed = 0.0;
+        if (durStream >> parsed) pendingDur = parsed;
+      }
     } else if (line.rfind("#EXT-X-BYTERANGE:", 0) == 0) {
       pendingRange = parseByteRange(line.substr(17), lastSegEnd, &pendingOffset, &pendingLen);
     } else if (line[0] != '#') {
@@ -198,6 +208,50 @@ HlsMediaPlaylist HlsPlaylist::parseMediaPlaylist(const std::string& m3u8Text,
     }
   }
   return out;
+}
+
+HlsPlaylist::KeyKind HlsPlaylist::keyKind(const std::string& m3u8Text) {
+  bool sawUnsupported = false;
+  std::istringstream ss(m3u8Text);
+  std::string line;
+  while (std::getline(ss, line)) {
+    line = trim(line);
+    if (line.rfind("#EXT-X-KEY:", 0) != 0 && line.rfind("#EXT-X-SESSION-KEY:", 0) != 0) {
+      continue;
+    }
+    const std::string method = extractAttr(line, "METHOD");
+    if (method.empty() || method == "NONE") continue;
+    const std::string fmt = extractAttr(line, "KEYFORMAT");
+    const bool namesWidevine =
+        fmt.empty() || fmt == "identity" ||
+        fmt.find("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed") != std::string::npos ||
+        fmt.find("widevine") != std::string::npos;
+    // A CENC method alone is not enough: a named PlayReady key also uses
+    // ISO-23001-7, but neither the Widevine nor the untyped extractor can use
+    // it. Only call it Widevine when its key format is actually extractable.
+    if (isCencMethod(method) ? namesWidevine
+                             : (fmt.find("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed") !=
+                                    std::string::npos ||
+                                fmt.find("widevine") != std::string::npos)) {
+      return KeyKind::Widevine;
+    }
+    sawUnsupported = true;
+  }
+  return sawUnsupported ? KeyKind::Unsupported : KeyKind::None;
+}
+
+int HlsPlaylist::assetPreference(const std::string& flavor, const std::string& url) {
+  auto lower = [](std::string value) {
+    for (char& c : value) {
+      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return value;
+  };
+  const std::string f = lower(flavor);
+  const std::string u = lower(url);
+  if (f.find("ctr") != std::string::npos || u.find(".ctrp.") != std::string::npos) return 2;
+  if (f.find("cbc") != std::string::npos) return 0;
+  return 1;
 }
 
 std::vector<HlsKeyInfo> HlsPlaylist::parseWidevineKeys(const std::string& m3u8Text) {

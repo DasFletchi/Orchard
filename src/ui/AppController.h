@@ -26,15 +26,23 @@ class AppController final : public QObject {
   // False in a slim AppImage: its qrc has no helper, so "Anmelden" cannot work.
   Q_PROPERTY(bool authHelperAvailable READ authHelperAvailable CONSTANT)
   Q_PROPERTY(bool hasWidevine READ hasWidevine CONSTANT)
+  Q_PROPERTY(bool soundFxAvailable READ soundFxAvailable NOTIFY audioFxChanged)
+  Q_PROPERTY(bool soundFxProbing READ soundFxProbing NOTIFY audioFxChanged)
   Q_PROPERTY(QString storefront READ storefront NOTIFY authChanged)
 
-  Q_PROPERTY(QVariantList chartAlbums READ chartAlbums NOTIFY catalogChanged)
-  Q_PROPERTY(bool chartsLoading READ chartsLoading NOTIFY catalogChanged)
-  Q_PROPERTY(bool chartsError READ chartsError NOTIFY catalogChanged)
-  Q_PROPERTY(QVariantList chartPlaylists READ chartPlaylists NOTIFY catalogChanged)
-  Q_PROPERTY(QVariantList chartTracks READ chartTracks NOTIFY catalogChanged)
   Q_PROPERTY(QVariantList stations READ stations NOTIFY stationsChanged)
+  Q_PROPERTY(bool stationsLoading READ stationsLoading NOTIFY stationsChanged)
+  Q_PROPERTY(bool stationsError READ stationsError NOTIFY stationsChanged)
+  Q_PROPERTY(QVariantList categories READ categories NOTIFY categoriesChanged)
+  Q_PROPERTY(bool categoriesLoading READ categoriesLoading NOTIFY categoriesChanged)
+  Q_PROPERTY(bool categoriesError READ categoriesError NOTIFY categoriesChanged)
+  Q_PROPERTY(QVariantMap activeCategory READ activeCategory NOTIFY categoryChanged)
+  Q_PROPERTY(QVariantList categoryPlaylists READ categoryPlaylists NOTIFY categoryChanged)
+  Q_PROPERTY(bool categoryLoading READ categoryLoading NOTIFY categoryChanged)
+  Q_PROPERTY(bool categoryError READ categoryError NOTIFY categoryChanged)
   Q_PROPERTY(bool songsLoaded READ songsLoaded NOTIFY libraryChanged)
+  Q_PROPERTY(bool songsLoading READ songsLoading NOTIFY libraryChanged)
+  Q_PROPERTY(bool songsError READ songsError NOTIFY libraryChanged)
   Q_PROPERTY(bool libraryLoading READ libraryLoading NOTIFY libraryChanged)
   Q_PROPERTY(bool libraryError READ libraryError NOTIFY libraryChanged)
   Q_PROPERTY(bool reduceMotion READ reduceMotion CONSTANT)
@@ -60,6 +68,8 @@ class AppController final : public QObject {
   Q_PROPERTY(qint64 positionMs READ positionMs NOTIFY positionChanged)
   Q_PROPERTY(qint64 durationMs READ durationMs NOTIFY durationChanged)
   Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged)
+  Q_PROPERTY(double bassBoost READ bassBoost WRITE setBassBoost NOTIFY audioFxChanged)
+  Q_PROPERTY(bool punchEnabled READ punchEnabled WRITE setPunchEnabled NOTIFY audioFxChanged)
   Q_PROPERTY(QString qualityLabel READ qualityLabel NOTIFY qualityChanged)
   Q_PROPERTY(bool shuffleMode READ shuffleMode WRITE setShuffleMode NOTIFY modesChanged)
   Q_PROPERTY(bool repeatMode READ repeatMode WRITE setRepeatMode NOTIFY modesChanged)
@@ -74,6 +84,7 @@ class AppController final : public QObject {
   Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
   Q_PROPERTY(bool discordEnabled READ discordEnabled WRITE setDiscordEnabled NOTIFY discordConfigChanged)
   Q_PROPERTY(QString discordClientId READ discordClientId WRITE setDiscordClientId NOTIFY discordConfigChanged)
+  Q_PROPERTY(QString discordStatus READ discordStatus NOTIFY discordConfigChanged)
   Q_PROPERTY(bool vinylEnabled READ vinylEnabled WRITE setVinylEnabled NOTIFY vinylConfigChanged)
   Q_PROPERTY(int vinylSize READ vinylSize WRITE setVinylSize NOTIFY vinylConfigChanged)
 
@@ -84,15 +95,23 @@ class AppController final : public QObject {
   bool signedIn() const;
   bool authHelperAvailable() const;
   bool hasWidevine() const;
+  bool soundFxAvailable() const { return player_->hasSoundFx(); }
+  bool soundFxProbing() const { return !player_->soundFxProbed(); }
   QString storefront() const;
 
-  QVariantList chartAlbums() const { return chartAlbums_; }
-  bool chartsLoading() const { return chartsLoading_; }
-  bool chartsError() const { return chartsError_; }
-  QVariantList chartPlaylists() const { return chartPlaylists_; }
-  QVariantList chartTracks() const { return chartTracks_; }
   QVariantList stations() const { return stations_; }
+  bool stationsLoading() const { return stationsLoading_; }
+  bool stationsError() const { return stationsError_; }
+  QVariantList categories() const { return categories_; }
+  bool categoriesLoading() const { return categoriesLoading_; }
+  bool categoriesError() const { return categoriesError_; }
+  QVariantMap activeCategory() const { return activeCategory_; }
+  QVariantList categoryPlaylists() const { return categoryPlaylists_; }
+  bool categoryLoading() const { return categoryLoading_; }
+  bool categoryError() const { return categoryError_; }
   bool songsLoaded() const { return songsLoaded_; }
+  bool songsLoading() const { return songsLoading_; }
+  bool songsError() const { return songsError_; }
   bool libraryLoading() const { return libraryLoading_; }
   bool libraryError() const { return libraryError_; }
   bool reduceMotion() const { return reduceMotion_; }
@@ -118,6 +137,8 @@ class AppController final : public QObject {
   qint64 positionMs() const { return positionMs_; }
   qint64 durationMs() const { return durationMs_; }
   double volume() const;
+  double bassBoost() const;
+  bool punchEnabled() const;
   QString qualityLabel() const;
   bool shuffleMode() const { return shuffleMode_; }
   bool repeatMode() const { return repeatMode_; }
@@ -132,10 +153,13 @@ class AppController final : public QObject {
   QString statusMessage() const { return statusMessage_; }
   bool discordEnabled() const;
   QString discordClientId() const;
+  QString discordStatus() const;
   bool vinylEnabled() const { return vinylEnabled_; }
   int vinylSize() const { return vinylSize_; }
 
   void setVolume(double v);
+  void setBassBoost(double v);
+  void setPunchEnabled(bool enabled);
   void setShuffleMode(bool shuffle);
   void setRepeatMode(bool repeat);
   void setDiscordEnabled(bool enabled);
@@ -152,12 +176,11 @@ class AppController final : public QObject {
   void loadDiscover();
   void loadStations();
 
-  /// Starts an endless Apple Music station: its rolling track feed becomes the
-  /// queue and is refilled whenever the last song starts.
-  void playStation(const QVariantMap& station);
+  /// Opens a discover category and loads its chart playlists.
+  void openCategory(const QVariantMap& category);
 
-  /// Starts a tile of the "For You" row: a station runs endlessly, a mix
-  /// playlist is loaded and played as soon as its track list arrives.
+  /// Starts a recommendation tile: a station runs endlessly, a mix playlist
+  /// is loaded and played as soon as its track list arrives.
   void playRecommendation(const QVariantMap& item);
 
   void openCollection(const QString& id, bool isPlaylist, bool isLibrary);
@@ -165,6 +188,9 @@ class AppController final : public QObject {
 
   void playTrackFromList(const QVariantList& tracks, int index);
   void playTrackMap(const QVariantMap& track);
+  /// Warm a row that the pointer is resting on, so a click on it does not pay
+  /// the full webPlayback/licence/first-segment round trip.
+  void prefetchTrack(const QVariantMap& track);
   void playCollection(const QVariantMap& collection, bool shuffle);
   void addToQueue(const QVariantMap& track);
   void removeFromQueue(int index);
@@ -183,8 +209,9 @@ class AppController final : public QObject {
 
  signals:
   void authChanged();
-  void catalogChanged();
   void stationsChanged();
+  void categoriesChanged();
+  void categoryChanged();
   void stationChanged();
   void libraryChanged();
   void activeCollectionChanged();
@@ -194,6 +221,7 @@ class AppController final : public QObject {
   void positionChanged();
   void durationChanged();
   void volumeChanged();
+  void audioFxChanged();
   void qualityChanged();
   void modesChanged();
   void queueChanged();
@@ -207,10 +235,13 @@ class AppController final : public QObject {
 
  private:
   void startQueueIndex(int idx);
+  /// Warms the item after the current one once audio is actually flowing, so
+  /// Next does not start the full webPlayback/licence path from zero.
+  void prefetchNextTrack();
   void requestStationTracks();
   void endStation();
-  void continueWithStation();
-  void noteLibraryResponse(const QString& key);
+  void playStation(const QVariantMap& station);
+  void noteLibraryResponse(const QString& key, bool ok = true);
   void clearAccountState();
   void restartLoadedTrack();
   void clearPlaybackState();
@@ -225,23 +256,29 @@ class AppController final : public QObject {
   MprisController* mpris_ = nullptr;
   DiscordRpc* discord_ = nullptr;
 
-  QVariantList chartAlbums_;
-  bool chartsLoading_ = false;
-  bool chartsError_ = false;
-  quint64 chartsLoadEpoch_ = 0;
-  QVariantList chartPlaylists_;
-  QVariantList chartTracks_;
   QVariantList stations_;
+  bool stationsLoading_ = false;
+  bool stationsError_ = false;
+  quint64 stationsLoadEpoch_ = 0;
+  QVariantList categories_;
+  bool categoriesLoading_ = false;
+  bool categoriesError_ = false;
+  quint64 categoriesLoadEpoch_ = 0;
+  QVariantMap activeCategory_;
+  QVariantList categoryPlaylists_;
+  bool categoryLoading_ = false;
+  bool categoryError_ = false;
+  quint64 categoryLoadEpoch_ = 0;
   bool stationMode_ = false;
   bool stationFetching_ = false;
   bool stationWaitForTracks_ = false;
   QString activeStationId_;
-  QString personalStationId_;
-  QString pendingPlayCollectionId_;
-  bool mixQueue_ = false;
   bool songsLoaded_ = false;
+  bool songsLoading_ = false;
+  bool songsError_ = false;
   bool libraryLoading_ = false;
   bool libraryError_ = false;
+  int libraryFailedCount_ = 0;
   int libraryPending_ = 0;
   QSet<QString> libraryCompleted_;
   bool reduceMotion_ = false;
@@ -268,6 +305,9 @@ class AppController final : public QObject {
   QVariantMap currentTrack_;
   QVariantList queue_;
   int queueIndex_ = -1;
+  /// Bumped on every startQueueIndex so delayed prefetch work cannot warm a
+  /// track the user has already skipped.
+  quint64 playGeneration_ = 0;
   bool shuffleMode_ = false;
   bool repeatMode_ = false;
 

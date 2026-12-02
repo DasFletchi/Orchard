@@ -37,6 +37,9 @@ struct CollectionItem {
   QString title;
   QString subtitle;
   QString artworkUrl;
+  /// 320 px variant for the small grid cards. The detail header keeps the
+  /// 480/640 px artworkUrl; lists no longer download a hero image per tile.
+  QString artworkSmallUrl;
   QString bgColorHex;
   QString releaseYear;
   QString genre;
@@ -51,10 +54,17 @@ struct StationItem {
   QString id;
   QString title;
   QString artworkUrl;
+  QString artworkSmallUrl;
   QString bgColorHex;
   bool isLive = false;
   bool isPlaylist = false;
   bool isPersonal = false;
+};
+
+/// A top-level Apple Music genre from the catalog's browse categories.
+struct GenreItem {
+  QString id;
+  QString name;
 };
 
 struct SearchResults {
@@ -78,7 +88,6 @@ class AppleMusicClient final : public QObject {
   void setSessionEpoch(quint64 epoch);
 
   void fetchStorefront();
-  void fetchDiscoverCharts();
   void fetchLibraryRecentlyAdded();
   void fetchLibraryAlbums();
   void fetchLibrarySongs();
@@ -90,6 +99,13 @@ class AppleMusicClient final : public QObject {
   /// Loads the personalized stations (recommendation mixes + the user's own).
   void fetchStations();
 
+  /// Loads the catalog categories shown in Discover.
+  void fetchDiscoverCategories();
+
+  /// Loads playlists matching one discover category. Apple's chart endpoint
+  /// does not accept every genre id, so category pages use catalog search.
+  void fetchCategoryPlaylists(const QString& categoryId, const QString& categoryName);
+
   /// Pulls the next songs of a station. Apple's endpoint answers a rolling feed,
   /// so this is called again whenever the queue runs low.
   void fetchStationNextTracks(const QString& stationId);
@@ -99,14 +115,17 @@ class AppleMusicClient final : public QObject {
   /// round trip.
   static QVector<StationItem> parseStations(const QByteArray& body);
 
+  /// Extracts the discover categories from a catalog genres response.
+  static QVector<GenreItem> parseGenres(const QByteArray& body);
+
  signals:
-  void discoverChartsLoaded(const QVector<orchard::CollectionItem>& albums,
-                            const QVector<orchard::CollectionItem>& playlists,
-                            const QVector<orchard::TrackItem>& topTracks);
   void libraryRecentlyAddedLoaded(const QVector<orchard::CollectionItem>& items);
   void libraryAlbumsLoaded(const QVector<orchard::CollectionItem>& albums);
   void librarySongsLoaded(const QVector<orchard::TrackItem>& songs);
   void libraryPlaylistsLoaded(const QVector<orchard::CollectionItem>& playlists);
+  /// One of the four independent library requests failed. The controller can
+  /// finish its loading state immediately instead of waiting for the timeout.
+  void libraryRequestFailed(const QString& key);
   void collectionDetailLoaded(const orchard::CollectionItem& collection);
   void collectionDetailFailed(const QString& id);
   void searchResultsLoaded(const QString& query, const orchard::SearchResults& results);
@@ -114,6 +133,12 @@ class AppleMusicClient final : public QObject {
                     const QVector<orchard::LyricLine>& lines,
                     bool isSynced);
   void stationsLoaded(const QVector<orchard::StationItem>& stations);
+  void stationsLoadFailed();
+  void discoverCategoriesLoaded(const QVector<orchard::GenreItem>& categories);
+  void discoverCategoriesFailed();
+  void categoryPlaylistsLoaded(const QString& categoryId,
+                               const QVector<orchard::CollectionItem>& playlists);
+  void categoryPlaylistsFailed(const QString& categoryId);
   void stationTracksLoaded(const QString& stationId, const QVector<orchard::TrackItem>& tracks);
   void stationTracksFailed(const QString& stationId);
   void sessionInvalidated();

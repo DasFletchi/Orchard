@@ -346,7 +346,8 @@ bool Mp4Decryptor::decryptMediaSegment(const uint8_t* data,
                                        const Mp4InitInfo& initInfo,
                                        WidevineCdmHost& cdm,
                                        std::vector<DecryptedAudioFrame>* outFrames,
-                                       std::string* errorOut) {
+                                       std::string* errorOut,
+                                       const std::atomic<bool>* cancel) {
   if (!data || size == 0 || !outFrames) {
     if (errorOut) *errorOut = "Empty media segment";
     return false;
@@ -415,6 +416,13 @@ bool Mp4Decryptor::decryptMediaSegment(const uint8_t* data,
 
     uint64_t decodeTicks = traf.baseDecodeTime;
     for (size_t sIdx = 0; sIdx < traf.samples.size(); ++sIdx) {
+      // A track switch/seek must not leave the new worker waiting behind the
+      // old worker's whole 430-frame CDM loop. Check between samples so the
+      // CDM mutex is released immediately when the generation is cancelled.
+      if (cancel && cancel->load(std::memory_order_relaxed)) {
+        if (errorOut) *errorOut = "cancelled";
+        return false;
+      }
       const auto& samp = traf.samples[sIdx];
       if (samplePos + samp.size > size) {
         if (errorOut) *errorOut = "Sample exceeds media segment bounds";

@@ -11,6 +11,33 @@ Rectangle {
     readonly property string trackBg: app.currentTrack.bgColor || ""
     color: Theme.bg
 
+    // Quality is metadata, not a headline. Keep it beside the track line instead
+    // of floating alone in the top-left corner of the player.
+    function metadataLine(parts) {
+        return parts.filter(Boolean).join(" – ")
+    }
+
+    component QualityBadge: Rectangle {
+        property string label: app.qualityLabel
+        visible: app.hasActiveTrack && label !== ""
+        implicitWidth: qualityText.implicitWidth + 12
+        implicitHeight: 18
+        Layout.preferredHeight: 18
+        radius: 4
+        color: Theme.surface
+        border.width: 1
+        border.color: Theme.borderSubtle
+        Text {
+            id: qualityText
+            anchors.centerIn: parent
+            text: parent.label
+            color: Theme.textDim
+            font.pixelSize: 11
+            font.weight: Font.Medium
+            font.features: ({ "tnum": 1 })
+        }
+    }
+
     // Subtle GPU gradient tinted by Apple's dominant cover color (0% CPU)
     Rectangle {
         anchors.fill: parent
@@ -33,13 +60,6 @@ Rectangle {
         anchors.right: parent.right
         anchors.margins: 16
         z: 2
-
-        Text {
-            text: app.qualityLabel
-            color: Theme.textMuted
-            font.pixelSize: 13
-            font.weight: Font.Medium
-        }
 
         Item { Layout.fillWidth: true }
 
@@ -102,12 +122,17 @@ Rectangle {
                         font.pixelSize: 13
                         elide: Text.ElideRight
                     }
-                    Text {
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: app.currentTrack.album || ""
-                        color: Theme.textDim
-                        font.pixelSize: 13
-                        elide: Text.ElideRight
+                        spacing: 6
+                        Text {
+                            Layout.fillWidth: true
+                            text: app.currentTrack.album || ""
+                            color: Theme.textDim
+                            font.pixelSize: 13
+                            elide: Text.ElideRight
+                        }
+                        QualityBadge { Layout.alignment: Qt.AlignVCenter }
                     }
                 }
             }
@@ -125,12 +150,17 @@ Rectangle {
                     font.weight: Font.Bold
                     elide: Text.ElideRight
                 }
-                Text {
+                RowLayout {
                     Layout.fillWidth: true
-                    text: [app.currentTrack.artist, app.currentTrack.album].filter(Boolean).join(" – ")
-                    color: Theme.textMuted
-                    font.pixelSize: 15
-                    elide: Text.ElideRight
+                    spacing: 8
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.metadataLine([app.currentTrack.artist, app.currentTrack.album])
+                        color: Theme.textMuted
+                        font.pixelSize: 15
+                        elide: Text.ElideRight
+                    }
+                    QualityBadge { Layout.alignment: Qt.AlignVCenter }
                 }
             }
 

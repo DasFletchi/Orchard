@@ -27,7 +27,12 @@ Item {
                 anchors.fill: parent
                 cornerRadius: Theme.radiusMd
                 interactive: true
-                source: root.collection.artworkUrl || ""
+                animated: false
+                // Grid tiles are at most 276 px on a 2x display. A 320 px
+                // source is still sharp there, while the 480 px hero was over
+                // twice the pixels each tile can show. Detail keeps artworkUrl.
+                source: root.collection.artworkSmallUrl
+                        || root.collection.artworkUrl || ""
             }
 
             // Subtle crisp play button on cover hover
@@ -54,6 +59,14 @@ Item {
                 }
 
                 HoverHandler { id: playBtnHover }
+                HoverWarm {
+                    hovered: playBtnHover.hovered
+                    ready: (root.collection.tracks || []).length > 0
+                    onWarmed: {
+                        const tracks = root.collection.tracks || []
+                        if (tracks.length > 0) app.prefetchTrack(tracks[0])
+                    }
+                }
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
