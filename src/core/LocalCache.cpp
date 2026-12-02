@@ -65,7 +65,9 @@ void LocalCache::put(const QString& key, const QString& jsonValue) {
   sqlite3_finalize(stmt);
 }
 
-std::optional<QString> LocalCache::get(const QString& key, qint64 maxAgeSeconds) const {
+std::optional<QString> LocalCache::get(const QString& key,
+                                      qint64 maxAgeSeconds,
+                                      qint64* ageSeconds) const {
   std::lock_guard<std::mutex> lock(impl_->mutex);
   if (!impl_->db) return std::nullopt;
 
@@ -80,7 +82,9 @@ std::optional<QString> LocalCache::get(const QString& key, qint64 maxAgeSeconds)
   if (sqlite3_step(stmt) == SQLITE_ROW) {
     const qint64 updatedAt = sqlite3_column_int64(stmt, 1);
     const qint64 now = static_cast<qint64>(std::time(nullptr));
-    if (maxAgeSeconds < 0 || (now - updatedAt) <= maxAgeSeconds) {
+    const qint64 age = now - updatedAt;
+    if (ageSeconds) *ageSeconds = age;
+    if (maxAgeSeconds < 0 || age <= maxAgeSeconds) {
       const char* txt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
       const int len = sqlite3_column_bytes(stmt, 0);
       if (txt) {

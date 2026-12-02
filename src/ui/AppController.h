@@ -173,7 +173,10 @@ class AppController final : public QObject {
   void setManualUserToken(const QString& token);
   void signOut();
   void refreshAll();
-  void loadDiscover();
+  /// Loads the songs page the first time it becomes visible. Kept separate
+  /// from refreshAll so a launch does not parse a library list nobody sees yet.
+  void ensureSongsLoaded();
+  void loadDiscover(bool force = false);
   void loadStations();
 
   /// Opens a discover category and loads its chart playlists.
@@ -241,6 +244,9 @@ class AppController final : public QObject {
   void requestStationTracks();
   void endStation();
   void playStation(const QVariantMap& station);
+  void loadLibrary(bool force);
+  QVariantList localSongHits(const QString& query) const;
+  void mergeLocalSearchHits();
   void noteLibraryResponse(const QString& key, bool ok = true);
   void clearAccountState();
   void restartLoadedTrack();
@@ -276,13 +282,15 @@ class AppController final : public QObject {
   bool songsLoaded_ = false;
   bool songsLoading_ = false;
   bool songsError_ = false;
+  bool songsRequested_ = false;
   bool libraryLoading_ = false;
   bool libraryError_ = false;
   int libraryFailedCount_ = 0;
-  int libraryPending_ = 0;
-  QSet<QString> libraryCompleted_;
+  bool libraryLoaded_ = false;
+  QSet<QString> libraryPendingKeys_;
   bool reduceMotion_ = false;
   quint64 libraryLoadEpoch_ = 0;
+  quint64 songsLoadEpoch_ = 0;
   bool sessionRecoveryInFlight_ = false;
   bool sessionRecoveryAttempted_ = false;
   QString lastUserToken_;

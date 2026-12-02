@@ -32,6 +32,26 @@ Window {
     property bool settingsOpen: false
     property bool miniMode: false
 
+    // Pages are created on first use and then stay alive, so revisiting one
+    // keeps its scroll position. Only the library is built at launch.
+    property bool discoverPageLoaded: false
+    property bool songsPageLoaded: false
+    property bool albumPageLoaded: false
+    property bool categoryPageLoaded: false
+    property bool searchPageLoaded: false
+    property bool enjoyLoaded: false
+    property bool settingsLoaded: false
+
+    onCurrentPageChanged: {
+        if (currentPage === "discover") discoverPageLoaded = true
+        else if (currentPage === "songs") songsPageLoaded = true
+        else if (currentPage === "album") albumPageLoaded = true
+        else if (currentPage === "category") categoryPageLoaded = true
+        else if (currentPage === "search") searchPageLoaded = true
+    }
+    onEnjoyModeChanged: if (enjoyMode) enjoyLoaded = true
+    onSettingsOpenChanged: if (settingsOpen) settingsLoaded = true
+
     Component.onCompleted: {
         app.bootstrap()
     }
@@ -123,6 +143,16 @@ Window {
         }
     }
 
+    // A lazy page is a Loader focus scope, so it owns active focus when no
+    // button inside it is focused. Space should still toggle playback there,
+    // but must stay out of the way of focused buttons and text fields.
+    function pageSurfaceHasFocus() {
+        const f = win.activeFocusItem
+        return f === null || f === win.contentItem
+                || f === discoverLoader || f === songsLoader || f === albumLoader
+                || f === categoryLoader || f === searchLoader || f === enjoyLoader
+    }
+
     function setMiniMode(enabled) {
         miniMode = enabled
         if (enabled) {
@@ -143,8 +173,7 @@ Window {
         sequence: "Space"
         // Only when no interactive control owns the keyboard; otherwise Space
         // would activate a focused button and toggle playback at the same time.
-        enabled: !searchBox.activeFocus && !settingsOpen
-                 && (win.activeFocusItem === null || win.activeFocusItem === win.contentItem)
+        enabled: !searchBox.activeFocus && !settingsOpen && win.pageSurfaceHasFocus()
         onActivated: app.togglePlayPause()
     }
     Shortcut { sequence: "Ctrl+L"; enabled: !settingsOpen; onActivated: toggleDrawer("lyrics") }
@@ -335,7 +364,7 @@ Window {
                                 visible: !win.isTiny
                                 iconSize: 15
                                 iconPath: "M21 12a9 9 0 1 1-2.64-6.36 M21 3v6h-6"
-                                onClicked: win.currentPage === "discover" ? app.loadDiscover() : app.refreshAll()
+                                onClicked: win.currentPage === "discover" ? app.loadDiscover(true) : app.refreshAll()
                             }
 
                             IconButton {
@@ -411,11 +440,18 @@ Window {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
 
-                        DiscoverView {
+                        Loader {
+                            id: discoverLoader
                             anchors.fill: parent
+                            active: win.discoverPageLoaded
                             visible: win.currentPage === "discover"
-                            onStationPlayed: (s) => app.playRecommendation(s)
-                            onCategoryOpened: (c) => win.openCategory(c)
+                            enabled: visible
+                            focus: visible
+                            source: "views/DiscoverView.qml"
+                            onLoaded: {
+                                item.stationPlayed.connect(function(s) { app.playRecommendation(s) })
+                                item.categoryOpened.connect(function(c) { win.openCategory(c) })
+                            }
                         }
 
                         CollectionGridView {
@@ -434,36 +470,62 @@ Window {
                             onLoginRequested: app.loginWithApple()
                         }
 
-                        SongsListView {
+                        Loader {
+                            id: songsLoader
                             anchors.fill: parent
+                            active: win.songsPageLoaded
                             visible: win.currentPage === "songs"
+                            enabled: visible
+                            focus: visible
+                            source: "views/SongsListView.qml"
                         }
 
-                        AlbumDetailView {
+                        Loader {
+                            id: albumLoader
                             anchors.fill: parent
+                            active: win.albumPageLoaded
                             visible: win.currentPage === "album"
+                            enabled: visible
+                            focus: visible
+                            source: "views/AlbumDetailView.qml"
                         }
 
-                        CollectionGridView {
+                        Loader {
+                            id: categoryLoader
                             anchors.fill: parent
+                            active: win.categoryPageLoaded
                             visible: win.currentPage === "category"
-                            heading: app.activeCategory.name || "Kategorie"
-                            subheading: "Playlists"
-                            collections: app.categoryPlaylists
-                            loading: app.categoryLoading
-                            loadError: app.categoryError
-                            loadErrorText: "Playlists konnten nicht geladen werden."
-                            emptyText: "Keine Playlists in dieser Kategorie."
-                            onRetryRequested: app.openCategory(app.activeCategory)
-                            onCollectionOpened: (c) => win.openCollectionItem(c)
-                            onCollectionPlayNow: (c) => win.openCollectionItem(c)
+                            enabled: visible
+                            focus: visible
+                            source: "views/CollectionGridView.qml"
+                            onLoaded: {
+                                item.heading = Qt.binding(function() { return app.activeCategory.name || "Kategorie" })
+                                item.subheading = "Playlists"
+                                item.collections = Qt.binding(function() { return app.categoryPlaylists })
+                                item.loading = Qt.binding(function() { return app.categoryLoading })
+                                item.loadError = Qt.binding(function() { return app.categoryError })
+                                item.loadErrorText = "Playlists konnten nicht geladen werden."
+                                item.emptyText = "Keine Playlists in dieser Kategorie."
+                                item.retryRequested.connect(function() { app.openCategory(app.activeCategory) })
+                                item.collectionOpened.connect(function(c) { win.openCollectionItem(c) })
+                                item.collectionPlayNow.connect(function(c) { win.openCollectionItem(c) })
+                            }
                         }
 
-                        SearchView {
+                        Loader {
+                            id: searchLoader
                             anchors.fill: parent
+                            active: win.searchPageLoaded
                             visible: win.currentPage === "search"
-                            onCollectionOpened: (c) => win.openCollectionItem(c)
-                            onCollectionPlayNow: (c) => win.openCollectionItem(c)
+                            enabled: visible
+                            // Typing in the top search field opens this page;
+                            // taking focus here would stop the next keystroke.
+                            focus: visible && !searchBox.activeFocus
+                            source: "views/SearchView.qml"
+                            onLoaded: {
+                                item.collectionOpened.connect(function(c) { win.openCollectionItem(c) })
+                                item.collectionPlayNow.connect(function(c) { win.openCollectionItem(c) })
+                            }
                         }
                     }
                 }
@@ -681,12 +743,18 @@ Window {
                 }
             }
 
-            // Dedicated Fullscreen / Enjoy Listening Stage
-            EnjoyModeView {
+            // Dedicated Fullscreen / Enjoy Listening Stage. The vinyl stage is
+            // only built the first time it is opened, not for every launch.
+            Loader {
+                id: enjoyLoader
                 anchors.fill: parent
-                visible: win.enjoyMode
                 z: 30
-                onCloseRequested: win.enjoyMode = false
+                active: win.enjoyLoaded
+                visible: win.enjoyMode
+                enabled: visible
+                focus: visible
+                source: "views/EnjoyModeView.qml"
+                onLoaded: item.closeRequested.connect(function() { win.enjoyMode = false })
             }
 
             // Transient non-intrusive toast notification. A refused license
@@ -744,8 +812,14 @@ Window {
         }
     }
 
-    SettingsModal {
+    Loader {
+        id: settingsLoader
+        anchors.fill: parent
+        active: win.settingsLoaded
         visible: win.settingsOpen
-        onCloseRequested: win.settingsOpen = false
+        enabled: visible
+        focus: visible
+        source: "components/SettingsModal.qml"
+        onLoaded: item.closeRequested.connect(function() { win.settingsOpen = false })
     }
 }

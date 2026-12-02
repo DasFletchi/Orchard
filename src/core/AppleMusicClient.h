@@ -87,11 +87,11 @@ class AppleMusicClient final : public QObject {
   /// previous account are dropped instead of repopulating the UI.
   void setSessionEpoch(quint64 epoch);
 
-  void fetchStorefront();
-  void fetchLibraryRecentlyAdded();
-  void fetchLibraryAlbums();
-  void fetchLibrarySongs();
-  void fetchLibraryPlaylists();
+  void fetchStorefront(bool force = false);
+  void fetchLibraryRecentlyAdded(bool force = false);
+  void fetchLibraryAlbums(bool force = false);
+  void fetchLibrarySongs(bool force = false);
+  void fetchLibraryPlaylists(bool force = false);
   void fetchCollectionDetail(const QString& id, bool isPlaylist, bool isLibrary);
   void searchCatalog(const QString& term);
   void fetchLyrics(const QString& catalogTrackId);
@@ -100,7 +100,7 @@ class AppleMusicClient final : public QObject {
   void fetchStations();
 
   /// Loads the catalog categories shown in Discover.
-  void fetchDiscoverCategories();
+  void fetchDiscoverCategories(bool force = false);
 
   /// Loads playlists matching one discover category. Apple's chart endpoint
   /// does not accept every genre id, so category pages use catalog search.
@@ -146,13 +146,17 @@ class AppleMusicClient final : public QObject {
 
  private:
   using JsonCallback = std::function<void(const QByteArray& body, long statusCode)>;
-  void asyncGet(const QString& path, const QString& cacheKey, JsonCallback cb);
+  void asyncGet(const QString& path,
+                const QString& cacheKey,
+                JsonCallback cb,
+                qint64 maxAgeSeconds = 0);
   void asyncPost(const QString& path, const QByteArray& body, JsonCallback cb);
   void asyncRequest(const char* method,
                     const QString& path,
                     const QString& cacheKey,
                     const QByteArray& body,
-                    JsonCallback cb);
+                    JsonCallback cb,
+                    qint64 maxAgeSeconds);
 
   TokenStore* tokens_;
   LocalCache* cache_;

@@ -1,9 +1,11 @@
 #include "ArtworkProvider.h"
 
 #include <QCryptographicHash>
+#include <QBuffer>
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QImageReader>
 #include <QRunnable>
 #include <QSemaphore>
 #include <QStandardPaths>
@@ -33,6 +35,52 @@ QThreadPool& artworkPool() {
   return pool;
 }
 
+/// Decodes a cached or downloaded cover at (or just above) its display size.
+/// A 640 px cover shown in a 72 px row used to be decoded at full resolution
+/// and then scaled; libjpeg can skip most of that work when the reader knows
+/// the target size up front. Large hero images keep the full decode so their
+/// quality is unchanged.
+QImage readScaled(QIODevice* device, const QSize& requestedSize) {
+  if (!device) return {};
+  QImageReader reader(device);
+  reader.setAutoTransform(true);
+
+  // Grid cards ask for width*2 (276 px on a 138 px tile), album headers up
+  // to 336 px; both still benefit. A 640 px hero keeps the full decode.
+  const bool thumbnail = requestedSize.isValid() && requestedSize.width() <= 512 &&
+                         requestedSize.height() <= 512;
+  const QSize source = reader.size();
+  if (thumbnail && source.isValid()) {
+    const QSize target = source.scaled(requestedSize, Qt::KeepAspectRatioByExpanding);
+    if (target.width() < source.width() || target.height() < source.height()) {
+      reader.setScaledSize(target);
+    }
+  }
+
+  QImage img = reader.read();
+  if (img.isNull() && device->isOpen() && device->seek(0)) {
+    // Some formats do not support scaled decoding. Retry at full size so a
+    // cover still appears instead of falling through to another download.
+    QImageReader retry(device);
+    retry.setAutoTransform(true);
+    img = retry.read();
+  }
+  return img;
+}
+
+QImage readScaled(const QString& path, const QSize& requestedSize) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) return {};
+  return readScaled(&file, requestedSize);
+}
+
+QImage readScaled(const QByteArray& data, const QSize& requestedSize) {
+  QBuffer buffer;
+  buffer.setData(data);
+  if (!buffer.open(QIODevice::ReadOnly)) return {};
+  return readScaled(&buffer, requestedSize);
+}
+
 class ArtworkResponse final : public QQuickImageResponse, public QRunnable {
  public:
   ArtworkResponse(QString url, QSize requestedSize, QString cacheDir)
@@ -60,7 +108,7 @@ class ArtworkResponse final : public QQuickImageResponse, public QRunnable {
 
     QImage img;
     if (QFile::exists(cachePath)) {
-      img.load(cachePath);
+      img = readScaled(cachePath, requestedSize_);
     }
 
     if (img.isNull()) {
@@ -68,13 +116,14 @@ class ArtworkResponse final : public QQuickImageResponse, public QRunnable {
       if (!cancelled_.load(std::memory_order_relaxed)) {
         const HttpResponse resp = HttpClient::get(url_.toStdString(), {}, &cancelled_);
         if (resp.ok() && !resp.body.empty()) {
-          img.loadFromData(resp.body.data(), static_cast<int>(resp.body.size()));
+          const QByteArray body(reinterpret_cast<const char*>(resp.body.data()),
+                                static_cast<qsizetype>(resp.body.size()));
+          img = readScaled(body, requestedSize_);
           if (!img.isNull()) {
             const QString tmpPath = cachePath + QStringLiteral(".tmp");
             QFile out(tmpPath);
             if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-              out.write(reinterpret_cast<const char*>(resp.body.data()),
-                        static_cast<qsizetype>(resp.body.size()));
+              out.write(body);
               out.close();
               QFile::rename(tmpPath, cachePath);
             }
