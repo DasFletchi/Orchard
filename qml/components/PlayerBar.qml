@@ -8,6 +8,10 @@ Rectangle {
     property string drawerTab: ""
     property bool enjoyMode: false
     property real playButtonCenterX: width / 2
+    // Equal side cells keep the transport on the window centre; the right
+    // cluster's implicit width wins so its controls cannot spill into it.
+    readonly property int wideCenterWidth: 480
+    readonly property real wideSideWidth: Math.max(Math.min(320, width * 0.28), wideRightRow.implicitWidth)
 
     signal toggleLyrics()
     signal toggleQueue()
@@ -85,8 +89,9 @@ Rectangle {
 
         // Left: Artwork + Track Info
         RowLayout {
-            Layout.preferredWidth: Math.min(280, root.width * 0.28)
-            Layout.minimumWidth: 160
+            Layout.preferredWidth: root.wideSideWidth
+            Layout.minimumWidth: root.wideSideWidth
+            Layout.maximumWidth: root.wideSideWidth
             spacing: 10
 
             CoverArt {
@@ -125,96 +130,115 @@ Rectangle {
             }
         }
 
-        // Center: Transport + Scrubber
-        ColumnLayout {
-            id: wideCenterCol
+        // Center: Transport + Scrubber. The wrapper isolates the ColumnLayout
+        // from its own implicit maximum width. Without it the scrubber's cap
+        // also limited the centre cell, so the left block absorbed the surplus
+        // and the play button drifted far to the right.
+        Item {
             Layout.fillWidth: true
-            spacing: 4
-            onXChanged: Qt.callLater(root.updatePlayCenterX)
-            onWidthChanged: Qt.callLater(root.updatePlayCenterX)
+            Layout.preferredWidth: root.wideCenterWidth
+            Layout.alignment: Qt.AlignVCenter
+            implicitHeight: wideCenterCol.implicitHeight
 
-            RowLayout {
-                Layout.alignment: Qt.AlignHCenter
-                spacing: 12
+            ColumnLayout {
+                id: wideCenterCol
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(root.wideCenterWidth, parent.width)
+                spacing: 4
                 onXChanged: Qt.callLater(root.updatePlayCenterX)
                 onWidthChanged: Qt.callLater(root.updatePlayCenterX)
 
-                IconButton {
-                    // A station is already endless; shuffling would only replay
-                    // the buffered slice, so the mode is disabled while one runs.
-                    enabled: !app.stationMode
-                    active: app.shuffleMode
-                    iconSize: 14
-                    iconPath: "M16 3h5v5 M4 20L21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5"
-                    onClicked: app.shuffleMode = !app.shuffleMode
-                }
-
-                IconButton {
-                    iconSize: 15
-                    filled: true
-                    iconColor: Theme.text
-                    iconPath: "M6 5h2v14H6z M9.5 12L20 19V5z"
-                    onClicked: app.previousTrack()
-                }
-
-                PlayCircleButton {
-                    id: widePlayBtn
-                    buttonSize: 32
+                RowLayout {
+                    Layout.alignment: Qt.AlignHCenter
+                    spacing: 12
                     onXChanged: Qt.callLater(root.updatePlayCenterX)
-                    onClicked: app.togglePlayPause()
-                }
+                    onWidthChanged: Qt.callLater(root.updatePlayCenterX)
 
-                IconButton {
-                    iconSize: 15
-                    filled: true
-                    iconColor: Theme.text
-                    iconPath: "M16 5h2v14h-2z M6 5v14l10.5-7z"
-                    onClicked: app.nextTrack()
-                }
+                    IconButton {
+                        // A station is already endless; shuffling would only replay
+                        // the buffered slice, so the mode is disabled while one runs.
+                        enabled: !app.stationMode
+                        active: app.shuffleMode
+                        iconSize: 14
+                        iconPath: "M16 3h5v5 M4 20L21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5"
+                        onClicked: app.shuffleMode = !app.shuffleMode
+                    }
 
-                IconButton {
-                    enabled: !app.stationMode
-                    active: app.repeatMode
-                    iconSize: 14
-                    iconPath: "M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3"
-                    onClicked: app.repeatMode = !app.repeatMode
-                }
-            }
+                    IconButton {
+                        iconSize: 15
+                        filled: true
+                        iconColor: Theme.text
+                        iconPath: "M6 5h2v14H6z M9.5 12L20 19V5z"
+                        onClicked: app.previousTrack()
+                    }
 
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.maximumWidth: 480
-                Layout.alignment: Qt.AlignHCenter
-                spacing: 8
+                    PlayCircleButton {
+                        id: widePlayBtn
+                        buttonSize: 32
+                        onXChanged: Qt.callLater(root.updatePlayCenterX)
+                        onClicked: app.togglePlayPause()
+                    }
 
-                Text {
-                    text: app.formatTime(app.positionMs)
-                    color: Theme.textMuted
-                    font.pixelSize: 11
-                    font.features: ({ "tnum": 1 })
-                }
+                    IconButton {
+                        iconSize: 15
+                        filled: true
+                        iconColor: Theme.text
+                        iconPath: "M16 5h2v14h-2z M6 5v14l10.5-7z"
+                        onClicked: app.nextTrack()
+                    }
 
-                SlimSlider {
-                    Layout.fillWidth: true
-                    value: app.durationMs > 0 ? (app.positionMs / app.durationMs) : 0.0
-                    onMoved: (v) => {
-                        if (app.durationMs > 0) app.seekMs(Math.round(v * app.durationMs))
+                    IconButton {
+                        enabled: !app.stationMode
+                        active: app.repeatMode
+                        iconSize: 14
+                        iconPath: "M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3"
+                        onClicked: app.repeatMode = !app.repeatMode
                     }
                 }
 
-                Text {
-                    text: app.formatTime(app.durationMs)
-                    color: Theme.textMuted
-                    font.pixelSize: 11
-                    font.features: ({ "tnum": 1 })
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: root.wideCenterWidth
+                    Layout.alignment: Qt.AlignHCenter
+                    spacing: 8
+
+                    Text {
+                        text: app.formatTime(app.positionMs)
+                        color: Theme.textMuted
+                        font.pixelSize: 11
+                        font.features: ({ "tnum": 1 })
+                    }
+
+                    SlimSlider {
+                        Layout.fillWidth: true
+                        value: app.durationMs > 0 ? (app.positionMs / app.durationMs) : 0.0
+                        onMoved: (v) => {
+                            if (app.durationMs > 0) app.seekMs(Math.round(v * app.durationMs))
+                        }
+                    }
+
+                    Text {
+                        text: app.formatTime(app.durationMs)
+                        color: Theme.textMuted
+                        font.pixelSize: 11
+                        font.features: ({ "tnum": 1 })
+                    }
                 }
             }
         }
 
         // Right: Quality + Lyrics / Queue / Enjoy / Volume / Mini
         RowLayout {
+            id: wideRightRow
+            Layout.preferredWidth: root.wideSideWidth
+            Layout.minimumWidth: root.wideSideWidth
+            Layout.maximumWidth: root.wideSideWidth
             Layout.alignment: Qt.AlignRight
             spacing: 4
+
+            // Empty filler keeps the controls right-aligned in the cell.
+            Item { Layout.fillWidth: true }
 
             Rectangle {
                 visible: root.width > 940 && app.hasActiveTrack
