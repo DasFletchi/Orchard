@@ -123,10 +123,13 @@ Rectangle {
     HoverHandler { id: hover }
 
     HoverWarm {
+        id: hoverWarm
         hovered: hover.hovered
         ready: !!(root.trackData && root.trackData.id)
         onWarmed: app.prefetchTrack(root.trackData)
     }
+
+    ListView.onPooled: hoverWarm.stop()
 
     MouseArea {
         anchors.fill: parent

@@ -197,14 +197,14 @@ Item {
 
         delegate: TrackRow {
             width: list.width
-            trackData: modelData
-            indexNumber: modelData.trackNumber > 0 ? modelData.trackNumber : (index + 1)
+            trackData: modelData || ({})
+            indexNumber: (modelData && modelData.trackNumber > 0) ? modelData.trackNumber : (index + 1)
             showCover: root.collection.isPlaylist || false
             showAlbum: (root.collection.isPlaylist || false) && root.width > 580
-            isCurrent: app.currentTrack.id === modelData.id
+            isCurrent: !!app.currentTrack.id && !!modelData && app.currentTrack.id === modelData.id
             isPlaying: app.isPlaying
             onPlayClicked: app.playTrackFromList(root.trackList, index)
-            onQueueAddClicked: app.addToQueue(modelData)
+            onQueueAddClicked: if (modelData) app.addToQueue(modelData)
         }
     }
 

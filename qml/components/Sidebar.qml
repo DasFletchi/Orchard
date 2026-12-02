@@ -233,7 +233,7 @@ Rectangle {
                 Text {
                     id: loginLabel
                     anchors.centerIn: parent
-                    text: "Anmelden"
+                    text: app.authHelperAvailable ? "Anmelden" : "Token"
                     color: loginHover.hovered || loginButton.activeFocus ? Theme.text : Theme.textMuted
                     font.pixelSize: 13
                     font.weight: Font.Medium

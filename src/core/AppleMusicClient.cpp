@@ -6,7 +6,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
-#include <QUrl>
 #include <QPointer>
 #include <QUrl>
 

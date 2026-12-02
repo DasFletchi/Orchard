@@ -52,7 +52,7 @@ Rectangle {
             Text {
                 id: loginText
                 anchors.centerIn: parent
-                text: "Anmelden"
+                text: app.authHelperAvailable ? "Anmelden" : "Token eingeben"
                 color: Theme.text
                 font.pixelSize: 13
                 font.weight: Font.DemiBold

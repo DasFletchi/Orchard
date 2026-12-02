@@ -8,6 +8,7 @@ Flickable {
     id: root
     signal stationPlayed(var station)
     signal categoryOpened(var category)
+    signal loginRequested()
 
     contentWidth: width
     contentHeight: col.implicitHeight + 48
@@ -47,7 +48,7 @@ Flickable {
         SignInBanner {
             visible: !app.signedIn
             body: "Für persönliche Sender brauchst du ein Apple-Music-Konto."
-            onLoginRequested: app.loginWithApple()
+            onLoginRequested: root.loginRequested()
         }
 
         ColumnLayout {
