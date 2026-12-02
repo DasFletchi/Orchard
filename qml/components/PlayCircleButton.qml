@@ -6,6 +6,27 @@ Rectangle {
     property int buttonSize: 32
     property bool playing: app.isPlaying
     property bool loading: app.isLoading
+    // A fast start should not flash a spinner for a couple of frames. Delay
+    // the indicator until loading is actually noticeable; the audio path itself
+    // is already off the GUI thread.
+    property bool showSpinner: false
+
+    onLoadingChanged: {
+        if (!loading) {
+            spinnerDelay.stop()
+            showSpinner = false
+        } else if (!showSpinner) {
+            spinnerDelay.restart()
+        }
+    }
+
+    Timer {
+        id: spinnerDelay
+        interval: 160
+        repeat: false
+        onTriggered: if (root.loading) root.showSpinner = true
+    }
+    Component.onCompleted: if (root.loading) spinnerDelay.start()
 
     signal clicked()
 
@@ -23,7 +44,7 @@ Rectangle {
         anchors.horizontalCenterOffset: root.playing ? 0 : 1
         width: Math.round(root.buttonSize * 0.44)
         height: width
-        visible: !root.loading
+        visible: !root.showSpinner
         filled: true
         iconColor: playHov.hovered ? Theme.text : Theme.bg
         pathData: root.playing
@@ -36,7 +57,7 @@ Rectangle {
         anchors.centerIn: parent
         width: Math.round(root.buttonSize * 0.52)
         height: width
-        visible: root.loading
+        visible: root.showSpinner
 
         VectorIcon {
             anchors.fill: parent
@@ -45,7 +66,7 @@ Rectangle {
             pathData: "M21 12a9 9 0 1 1-6.36-8.36"
             // The rotated item caches its raster once; rotating a texture avoids
             // re-rendering the small stroked arc on every animation frame.
-            layer.enabled: root.loading && !app.reduceMotion
+            layer.enabled: root.showSpinner && !app.reduceMotion
             layer.smooth: true
             // Render-thread animator: the arc keeps a constant angular speed
             // even while the main thread is busy starting a track, instead of
@@ -53,9 +74,10 @@ Rectangle {
             RotationAnimator on rotation {
                 from: 0
                 to: 360
-                duration: 900
+                duration: 700
                 loops: Animation.Infinite
-                running: root.loading && !app.reduceMotion
+                easing.type: Easing.Linear
+                running: root.showSpinner && !app.reduceMotion
             }
         }
     }

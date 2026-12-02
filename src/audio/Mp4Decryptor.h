@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -51,7 +52,8 @@ class Mp4Decryptor {
                                   const Mp4InitInfo& initInfo,
                                   WidevineCdmHost& cdm,
                                   std::vector<DecryptedAudioFrame>* outFrames,
-                                  std::string* errorOut = nullptr);
+                                  std::string* errorOut = nullptr,
+                                  const std::atomic<bool>* cancel = nullptr);
 };
 
 }  // namespace orchard

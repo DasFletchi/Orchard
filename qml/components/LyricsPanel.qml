@@ -15,6 +15,8 @@ Item {
         topMargin: root.largeMode ? 48 : 14
         bottomMargin: root.largeMode ? 80 : 28
         model: app.lyrics
+        reuseItems: true
+        cacheBuffer: 800
         ScrollBar.vertical: AppScrollBar { orientation: Qt.Vertical }
 
         highlightMoveDuration: app.reduceMotion ? 0 : 280

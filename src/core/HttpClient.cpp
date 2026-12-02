@@ -2,6 +2,8 @@
 
 #include <curl/curl.h>
 
+#include <mutex>
+
 namespace orchard {
 
 namespace {
@@ -36,6 +38,41 @@ CURL* threadCurlHandle() {
   return curl.handle;
 }
 
+/// Process-wide libcurl caches. A new worker thread is created for every
+/// track/seek, so per-thread easy handles alone would pay a fresh DNS + TLS
+/// handshake for every song. The share handle keeps the connection cache and
+/// TLS session cache alive across those short-lived handles.
+struct ShareLock {
+  std::mutex mutex;
+};
+
+void shareLockCallback(CURL*, curl_lock_data, curl_lock_access, void* userdata) {
+  static_cast<ShareLock*>(userdata)->mutex.lock();
+}
+
+void shareUnlockCallback(CURL*, curl_lock_data, void* userdata) {
+  static_cast<ShareLock*>(userdata)->mutex.unlock();
+}
+
+CURLSH* sharedCurlShare() {
+  static CURLSH* share = [] {
+    ensureCurlInit();
+    CURLSH* s = curl_share_init();
+    if (!s) return s;
+    // Deliberately process-lifetime: detached workers may still be unwinding
+    // while the application exits; the OS reclaims this tiny object.
+    auto* lock = new ShareLock;
+    curl_share_setopt(s, CURLSHOPT_USERDATA, lock);
+    curl_share_setopt(s, CURLSHOPT_LOCKFUNC, &shareLockCallback);
+    curl_share_setopt(s, CURLSHOPT_UNLOCKFUNC, &shareUnlockCallback);
+    curl_share_setopt(s, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT);
+    curl_share_setopt(s, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+    curl_share_setopt(s, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+    return s;
+  }();
+  return share;
+}
+
 size_t writeCallback(char* ptr, size_t size, size_t nmemb, void* userdata) {
   auto* buf = static_cast<std::vector<uint8_t>*>(userdata);
   const size_t bytes = size * nmemb;
@@ -66,6 +103,9 @@ HttpResponse performRequest(const std::string& url,
   }
   // Keeps the connection cache but clears every per-request option.
   curl_easy_reset(curl);
+  if (CURLSH* share = sharedCurlShare()) {
+    curl_easy_setopt(curl, CURLOPT_SHARE, share);
+  }
 
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
   curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);

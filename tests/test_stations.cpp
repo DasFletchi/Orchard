@@ -36,6 +36,7 @@ int main(int argc, char* argv[]) {
   assert(mixes[0].id == QStringLiteral("ra.u-fav"));
   assert(mixes[0].title == QStringLiteral("Favoriten-Mix"));
   assert(mixes[0].artworkUrl == QStringLiteral("https://example.com/480x480bb.jpg"));
+  assert(mixes[0].artworkSmallUrl == QStringLiteral("https://example.com/320x320bb.jpg"));
   assert(mixes[0].bgColorHex == QStringLiteral("#112233"));
   assert(!mixes[0].isLive);
   assert(!mixes[0].isPlaylist);
@@ -66,7 +67,27 @@ int main(int argc, char* argv[]) {
   assert(orchard::AppleMusicClient::parseStations(QByteArray("not json")).isEmpty());
   assert(orchard::AppleMusicClient::parseStations(QByteArray()).isEmpty());
 
-  std::printf("station parsing ok: for-you=%lld personal=%lld\n",
-              static_cast<long long>(mixes.size()), static_cast<long long>(station.size()));
+  // Discover categories filter the synthetic root and duplicate ids.
+  const QByteArray genres = R"({
+    "data": [
+      { "id": "34", "type": "genres", "attributes": { "name": "Music" } },
+      { "id": "14", "type": "genres", "attributes": { "name": "Pop" } },
+      { "id": "21", "type": "genres", "attributes": { "name": "Rock" } },
+      { "id": "14", "type": "genres", "attributes": { "name": "Pop" } },
+      { "id": "99", "type": "curators", "attributes": { "name": "Kein Genre" } }
+    ]
+  })";
+  const auto categories = orchard::AppleMusicClient::parseGenres(genres);
+  assert(categories.size() == 2);
+  assert(categories[0].id == QStringLiteral("14"));
+  assert(categories[0].name == QStringLiteral("Pop"));
+  assert(categories[1].id == QStringLiteral("21"));
+  assert(orchard::AppleMusicClient::parseGenres(QByteArray("{}")).isEmpty());
+  assert(orchard::AppleMusicClient::parseGenres(QByteArray("not json")).isEmpty());
+  assert(orchard::AppleMusicClient::parseGenres(QByteArray()).isEmpty());
+
+  std::printf("station parsing ok: for-you=%lld personal=%lld categories=%lld\n",
+              static_cast<long long>(mixes.size()), static_cast<long long>(station.size()),
+              static_cast<long long>(categories.size()));
   return 0;
 }

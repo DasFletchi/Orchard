@@ -51,6 +51,7 @@ Rectangle {
         }
         MouseArea {
             anchors.fill: parent
+            enabled: toggle.enabled
             cursorShape: Qt.PointingHandCursor
             onClicked: toggle.toggled()
         }
@@ -314,6 +315,138 @@ Rectangle {
 
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.borderSubtle }
 
+                // Sound-FX: bass shelf plus optional transient compression.
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Sound-FX"
+                            color: Theme.textMuted
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                        Rectangle {
+                            id: krankChip
+                            Layout.preferredWidth: 54
+                            height: 20
+                            radius: 10
+                            activeFocusOnTab: app.soundFxAvailable
+                            enabled: app.soundFxAvailable
+                            opacity: app.soundFxAvailable ? 1 : 0.45
+                            color: app.bassBoost >= 0.99 && app.punchEnabled
+                                   ? Theme.accent : Theme.surface
+                            border.width: 1
+                            border.color: app.bassBoost >= 0.99 && app.punchEnabled
+                                          ? Theme.accent : Theme.border
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Krank"
+                                color: app.bassBoost >= 0.99 && app.punchEnabled
+                                       ? Theme.bg : Theme.textMuted
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: krankChip.enabled
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    app.bassBoost = 1.0
+                                    app.punchEnabled = true
+                                }
+                            }
+                            Keys.onPressed: (event) => {
+                                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                                        || event.key === Qt.Key_Space) {
+                                    app.bassBoost = 1.0
+                                    app.punchEnabled = true
+                                    event.accepted = true
+                                }
+                            }
+                            FocusRing { target: krankChip; targetRadius: krankChip.radius }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Bass Boost"
+                            color: Theme.text
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                        }
+                        Text {
+                            text: Math.round(app.bassBoost * 100) + " %"
+                            color: app.bassBoost > 0 ? Theme.accent : Theme.textMuted
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                            font.features: ({ "tnum": 1 })
+                        }
+                    }
+
+                    SlimSlider {
+                        Layout.fillWidth: true
+                        fillColor: Theme.accent
+                        live: true
+                        enabled: app.soundFxAvailable
+                        opacity: app.soundFxAvailable ? 1 : 0.45
+                        value: app.bassBoost
+                        onMoved: (v) => app.bassBoost = v
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                text: "Punch"
+                                color: Theme.text
+                                font.pixelSize: 13
+                                font.weight: Font.Medium
+                            }
+                            Text {
+                                text: "Kompressor für dichtere Drums und Transienten"
+                                color: Theme.textMuted
+                                font.pixelSize: 13
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                        }
+                        ToggleSwitch {
+                            checked: app.punchEnabled
+                            enabled: app.soundFxAvailable
+                            opacity: app.soundFxAvailable ? 1 : 0.45
+                            onToggled: app.punchEnabled = !app.punchEnabled
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Mehr Tiefe, mehr Druck. Headroom und ein Limiter fangen Spitzen ab."
+                        color: Theme.textDim
+                        font.pixelSize: 13
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: !app.soundFxAvailable && !app.soundFxProbing
+                        text: "Sound-FX nicht verfügbar: gst-plugins-good (equalizer, audiodynamic, replaygain) fehlt."
+                        color: Theme.warning
+                        font.pixelSize: 13
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.borderSubtle }
+
                 // Rotating Vinyl around Play Button
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -398,16 +531,28 @@ Rectangle {
                                 selectByMouse: true
                                 text: app.discordClientId
                                 onEditingFinished: app.discordClientId = text
+                                onAccepted: app.discordClientId = text
                                 Text {
                                     anchors.fill: parent
                                     verticalAlignment: Text.AlignVCenter
                                     visible: discordIdInput.text === ""
-                                    text: "Discord Application-ID (optional)"
+                                    text: "Discord Application-ID (erforderlich)"
                                     color: Theme.textDim
                                     font.pixelSize: 13
                                 }
                             }
                         }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: app.discordClientId.trim() === ""
+                              ? "Zum Verbinden eine eigene Discord-App unter discord.com/developers/applications anlegen und deren Application-ID hier eintragen."
+                              : "Status: " + app.discordStatus
+                        color: app.discordClientId.trim() === "" || app.discordStatus !== "Verbunden"
+                               ? Theme.textMuted : Theme.success
+                        font.pixelSize: 13
+                        wrapMode: Text.WordWrap
                     }
                 }
             }

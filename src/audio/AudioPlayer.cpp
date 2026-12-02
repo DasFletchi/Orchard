@@ -1,23 +1,26 @@
 #include "AudioPlayer.h"
 
+#include <future>
+
 #include <QByteArray>
-#include <QDebug>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QStringList>
 #include <QUrl>
-#include <QTimer>
 
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
+#include <cstdio>
 
 #include "WidevineLicense.h"
 
@@ -37,24 +40,56 @@ struct AudioPlayer::TrackSession {
   std::mutex segMutex;
 };
 
+struct AudioPlayer::PreparedTrack {
+  QString songId;
+  QString catalogId;
+  bool isLibrary = false;
+  QString fallbackPreviewUrl;
+  QString licenseUrl;
+  QString quality;
+  qint64 totalMs = 0;
+  std::shared_ptr<TrackSession> session;
+};
+
 struct AudioPlayer::GstHandles {
   GstElement* pipeline = nullptr;
   GstElement* appsrc = nullptr;
   GstElement* volume = nullptr;
+  GstElement* equalizer = nullptr;
+  GstElement* punch = nullptr;
+  GstElement* limiter = nullptr;
   bool isUriMode = false;
 };
 
 namespace {
 
+/// gst_init walks and loads the plugin registry. On a cold page cache that
+/// takes several hundred milliseconds, so it must never run before the window
+/// is visible. call_once also lets a playback worker wait for the same init
+/// without racing a second registry load.
+std::once_flag gstInitOnce;
+
 void ensureGstInit() {
-  static bool initialized = [] {
-    gst_init(nullptr, nullptr);
-    return true;
-  }();
-  (void)initialized;
+  std::call_once(gstInitOnce, [] { gst_init(nullptr, nullptr); });
+}
+
+bool detectSoundFxPlugins() {
+  GstElement* eq = gst_element_factory_make("equalizer-10bands", nullptr);
+  GstElement* punch = gst_element_factory_make("audiodynamic", nullptr);
+  GstElement* limiter = gst_element_factory_make("rglimiter", nullptr);
+  GstElement* caps = gst_element_factory_make("capsfilter", nullptr);
+  if (eq) gst_object_unref(eq);
+  if (punch) gst_object_unref(punch);
+  if (limiter) gst_object_unref(limiter);
+  if (caps) gst_object_unref(caps);
+  return eq && punch && limiter && caps;
 }
 
 void traceStream(const QString& msg);
+/// Per-worker epoch so the gated stream trace shows how long each startup phase
+/// actually took. This is diagnostic only; it does not affect playback.
+thread_local std::chrono::steady_clock::time_point traceEpoch{};
+void beginTraceEpoch() { traceEpoch = std::chrono::steady_clock::now(); }
 
 /// Counts every buffer that reaches the audio sink and, for the first few,
 /// whether the decoded PCM is digital silence. The probe only looks at the
@@ -62,8 +97,14 @@ void traceStream(const QString& msg);
 GstPadProbeReturn inspectSinkBuffer(GstPad* pad, GstPadProbeInfo* info, gpointer user) {
   auto* stats = static_cast<AudioPlayer::DecodeStats*>(user);
   if (!stats) return GST_PAD_PROBE_OK;
-  if (stats->buffers.fetch_add(1, std::memory_order_relaxed) == 0) {
-    traceStream(QStringLiteral("first decoded buffer reached the sink"));
+  const uint64_t bufferIndex = stats->buffers.fetch_add(1, std::memory_order_relaxed);
+  if (bufferIndex < 3) {
+    const GstBuffer* firstBuf = GST_PAD_PROBE_INFO_BUFFER(info);
+    traceStream(QStringLiteral("decoded buffer #%1 pts=%2 dur=%3 bytes=%4")
+                    .arg(bufferIndex)
+                    .arg(firstBuf ? static_cast<qulonglong>(GST_BUFFER_PTS(firstBuf)) : 0)
+                    .arg(firstBuf ? static_cast<qulonglong>(GST_BUFFER_DURATION(firstBuf)) : 0)
+                    .arg(firstBuf ? static_cast<qulonglong>(gst_buffer_get_size(const_cast<GstBuffer*>(firstBuf))) : 0));
   }
   // Time budget, not a buffer count: decoder buffers vary in size, and the
   // silence branch needs 8 s of inspected PCM to be reachable at all.
@@ -156,8 +197,98 @@ bool streamTraceEnabled() {
   return enabled;
 }
 
+/// Bass shelf and a gentle presence lift. The bands are those of
+/// equalizer-10bands: 29, 59, 119, 237, 474, 947, 1889, 3770, 7523, 15011 Hz.
+/// The chain is EQ -> volume -> dynamics: the compressor is also the final
+/// safety limiter, so a loud master cannot leave the pipeline above full scale.
+constexpr double kMaxBassDb = 8.0;
+constexpr double kFxPreampDb = -5.0;
+constexpr double kPunchMakeupDb = 1.5;
+
+/// The volume stage also owns the bass headroom and the punch make-up gain.
+/// Keeping the formula here means setVolume() and a live FX change agree.
+double soundFxVolume(double volume01, double bassAmount, bool punchEnabled) {
+  const double bass = std::clamp(bassAmount, 0.0, 1.0);
+  const double gainDb = kFxPreampDb * bass + (punchEnabled ? kPunchMakeupDb : 0.0);
+  // Values above 1.0 are intentional: the compressor/limiter follows this
+  // stage and catches the peaks instead of letting the sink clip them.
+  return std::clamp(volume01 * std::pow(10.0, gainDb / 20.0), 0.0, 2.0);
+}
+
+bool linkChain(const std::vector<GstElement*>& chain) {
+  for (size_t i = 1; i < chain.size(); ++i) {
+    if (!gst_element_link(chain[i - 1], chain[i])) return false;
+  }
+  return true;
+}
+
+/// Apple returns the same song as FairPlay (cbcp/ibhp), CENC (ctrp) and older
+/// flavours. Only CENC can be opened by the bundled Widevine path, so probe it
+/// before fetching the FairPlay manifests. This removes one CDN round trip
+/// from every cold playback start without trusting asset order.
+int hlsAssetPreference(const QString& flavor, const QString& url) {
+  return HlsPlaylist::assetPreference(flavor.toStdString(), url.toStdString());
+}
+
+void applySoundFx(GstElement* equalizer,
+                  GstElement* punch,
+                  GstElement* limiter,
+                  GstElement* volume,
+                  double bassAmount,
+                  bool punchEnabled,
+                  double volume01) {
+  const double bass = std::clamp(bassAmount, 0.0, 1.0);
+  if (equalizer) {
+    g_object_set(equalizer,
+                 "band0", kMaxBassDb * bass,
+                 "band1", 7.0 * bass,
+                 "band2", 5.0 * bass,
+                 "band3", 2.0 * bass,
+                 "band4", 0.0,
+                 "band5", -1.0 * bass,
+                 "band6", 0.0,
+                 "band7", 0.75 * bass,
+                 "band8", 1.0 * bass,
+                 "band9", 0.5 * bass,
+                 nullptr);
+  }
+  if (punch) {
+    if (punchEnabled) {
+      // Soft knee, moderate ratio: denser drums, not a crushed mix. With the
+      // make-up gain the result stays bounded below the limiter threshold.
+      g_object_set(punch, "mode", 0, "characteristics", 1, "threshold", 0.8, "ratio", 6.0,
+                   nullptr);
+    } else {
+      // audiodynamic is not a limiter. At ratio 1/threshold 1 it is an exact
+      // bypass; the real peak limiter is the rglimiter later in the chain.
+      g_object_set(punch, "mode", 0, "characteristics", 1, "threshold", 1.0, "ratio", 1.0,
+                   nullptr);
+    }
+  }
+  if (limiter) {
+    // The limiter is not just safety for a boosted signal: leaving it always
+    // on would make the neutral setting measurably quieter than plain audio.
+    g_object_set(limiter, "enabled", bass > 0.0 || punchEnabled, nullptr);
+  }
+  if (volume) {
+    // Only compensate for effects that are actually in the chain: missing
+    // plugins must not silently attenuate or boost the plain signal.
+    const double activeBass = equalizer ? bass : 0.0;
+    const bool activePunch = punchEnabled && punch != nullptr;
+    g_object_set(volume, "volume", soundFxVolume(volume01, activeBass, activePunch), nullptr);
+  }
+}
+
 void traceStream(const QString& msg) {
-  if (streamTraceEnabled()) qInfo().noquote() << "[stream]" << msg;
+  if (!streamTraceEnabled()) return;
+  // qInfo() is dropped by some Qt builds; the stream trace is the only
+  // diagnostic users can collect for a silent sink, so write it directly.
+  const auto now = std::chrono::steady_clock::now();
+  const auto since = traceEpoch == std::chrono::steady_clock::time_point{}
+                         ? std::chrono::milliseconds(0)
+                         : std::chrono::duration_cast<std::chrono::milliseconds>(now - traceEpoch);
+  std::fprintf(stderr, "[stream] +%lldms %s\n", static_cast<long long>(since.count()),
+               msg.toUtf8().constData());
 }
 
 struct WidevineKey {
@@ -229,8 +360,36 @@ HttpClient::HeaderList buildAppleHeaders(const QString& devToken, const QString&
 AudioPlayer::AudioPlayer(QObject* parent)
     : QObject(parent),
       cdm_(std::make_unique<WidevineCdmHost>()),
-      gst_(std::make_unique<GstHandles>()) {
-  ensureGstInit();
+      gst_(std::make_unique<GstHandles>()),
+      soundFxProbe_(std::make_shared<SoundFxProbeState>()) {
+  // The audio engine is not needed until the user presses play. Loading
+  // GStreamer's plugin registry here used to delay the first window by up to a
+  // second on a cold cache, so do it in the background instead. Playback paths
+  // call ensureGstInit() on their own worker before touching an element.
+  //
+  // The worker owns only the shared probe: no AudioPlayer pointer, so a slow
+  // plugin scan can never block application close or touch a destroyed QObject.
+  // A GUI-thread timer publishes the result after the worker finishes.
+  const auto probe = soundFxProbe_;
+  std::thread([probe] {
+    ensureGstInit();
+    const bool available = detectSoundFxPlugins();
+    {
+      std::lock_guard<std::mutex> lock(probe->mutex);
+      probe->state.store(available ? 1 : 0, std::memory_order_relaxed);
+    }
+    probe->cv.notify_all();
+  }).detach();
+
+  auto* probeTimer = new QTimer(this);
+  probeTimer->setInterval(50);
+  connect(probeTimer, &QTimer::timeout, this, [this, probeTimer] {
+    const int state = soundFxProbe_->state.load(std::memory_order_relaxed);
+    if (state < 0) return;
+    probeTimer->stop();
+    emit soundFxAvailabilityChanged(state == 1);
+  });
+  probeTimer->start();
 
   const QString dataDir =
       QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/cdm");
@@ -242,64 +401,145 @@ AudioPlayer::AudioPlayer(QObject* parent)
     std::string err;
     cdmReady_ = cdm_->initialize(libPath, cdmStorageDir_, &err);
   }
+  startLifecycle();
+}
 
-  pollTimer_ = new QTimer(this);
-  pollTimer_->setInterval(120);
-  connect(pollTimer_, &QTimer::timeout, this, &AudioPlayer::pollBusAndPosition);
+bool AudioPlayer::runIfCurrent(uint64_t gen, std::function<void()> fn) {
+  std::lock_guard<std::recursive_mutex> lock(generationMutex_);
+  if (gen != generation_.load(std::memory_order_relaxed)) return false;
+  fn();
+  return true;
+}
+
+void AudioPlayer::cancelPrefetch() {
+  prefetchGeneration_.fetch_add(1, std::memory_order_relaxed);
+  if (prefetchCancelToken_) prefetchCancelToken_->store(true, std::memory_order_relaxed);
+  // Keep the thread object joinable: the destructor joins it before the CDM
+  // and the rest of this object die. Detaching here was a use-after-free risk.
+}
+
+void AudioPlayer::clearPreparedTrack() {
+  std::shared_ptr<PreparedTrack> old;
+  {
+    std::lock_guard<std::mutex> lock(preparedMutex_);
+    old = std::move(preparedTrack_);
+  }
+  if (!old || !old->session || old->session->cdmSessionId.empty()) return;
+  const std::string sessionId = old->session->cdmSessionId;
+  postLifecycle([this, sessionId] { cdm_->closeSession(sessionId); });
+}
+
+void AudioPlayer::prepareForExit() {
+  // Stop new work and make every queued callback stale. Never joins: a sink or
+  // request that is already stuck must not keep the window/KWin close waiting.
+  {
+    std::lock_guard<std::recursive_mutex> lock(generationMutex_);
+    generation_.fetch_add(1, std::memory_order_relaxed);
+  }
+  if (cancelToken_) cancelToken_->store(true, std::memory_order_relaxed);
+  if (prefetchCancelToken_) prefetchCancelToken_->store(true, std::memory_order_relaxed);
+  prefetchGeneration_.fetch_add(1, std::memory_order_relaxed);
+  polling_.store(false, std::memory_order_relaxed);
+  {
+    std::lock_guard<std::mutex> lock(lifecycleMutex_);
+    lifecycleStop_ = true;
+    lifecycleJobs_.clear();
+  }
+  lifecycleCv_.notify_all();
+  if (worker_.joinable()) worker_.detach();
 }
 
 AudioPlayer::~AudioPlayer() {
-  cancelWorker();
-  teardownPipeline();
-  if (cdm_) {
-    std::lock_guard<std::mutex> lock(sessionMutex_);
-    if (activeSession_ && !activeSession_->cdmSessionId.empty()) {
-      cdm_->closeSession(activeSession_->cdmSessionId);
-    }
-    cdm_->shutdown();
+  // Quit path: never join a stuck worker or touch a wedged PipeWire sink here.
+  // Waiting is what made the window and KWin's close dialog hang; the process
+  // is going away, so the pipeline and its threads are left to the OS.
+  prepareForExit();
+  {
+    std::unique_lock<std::mutex> lock(lifecycleDoneMutex_);
+    lifecycleDoneCv_.wait_for(lock, std::chrono::milliseconds(500),
+                              [this] { return lifecycleDone_; });
   }
+  if (lifecycle_.joinable()) lifecycle_.detach();
+  if (worker_.joinable()) worker_.detach();
+  // Unlike the audio worker, the prefetch worker is short-lived and must not
+  // touch members after this object is destroyed. Cancelling makes its curl /
+  // CDM checks return promptly; joining closes the last use-after-free window.
+  if (prefetchWorker_.joinable()) prefetchWorker_.join();
+
+  // The CDM's own destructor calls Destroy() under the CDM lock, which can
+  // block the quitting process, and detached jobs may still reference these
+  // handles. The process is going away; leave them to the OS instead of
+  // running a shutdown that can hang or race the detached threads.
+  if (cdm_) cdm_.release();
+  if (gst_) gst_.release();
 }
 
 bool AudioPlayer::hasWidevineCdm() const { return cdmReady_; }
 
+bool AudioPlayer::hasSoundFx() const {
+  // Do not probe from the GUI thread: that would reintroduce the startup
+  // block. The background initializer publishes the result and a GUI timer
+  // notifies QML once it lands.
+  return soundFxProbe_->state.load(std::memory_order_relaxed) == 1;
+}
+
+bool AudioPlayer::soundFxProbed() const {
+  return soundFxProbe_->state.load(std::memory_order_relaxed) >= 0;
+}
+
+bool AudioPlayer::waitForSoundFx(int timeoutMs) const {
+  std::unique_lock<std::mutex> lock(soundFxProbe_->mutex);
+  soundFxProbe_->cv.wait_for(lock, std::chrono::milliseconds(timeoutMs), [this] {
+    return soundFxProbe_->state.load(std::memory_order_relaxed) >= 0;
+  });
+  return soundFxProbe_->state.load(std::memory_order_relaxed) == 1;
+}
+
 void AudioPlayer::setCredentials(const QString& developerToken, const QString& musicUserToken) {
+  const bool accountChanged =
+      developerToken_ != developerToken || musicUserToken_ != musicUserToken;
   developerToken_ = developerToken;
   musicUserToken_ = musicUserToken;
+  if (!accountChanged) return;
+
+  // A prepared session contains a licence for the previous account. It must
+  // never be reused just because the next account selects the same song id.
+  cancelPrefetch();
+  clearPreparedTrack();
+  std::string previousSession;
+  {
+    std::lock_guard<std::mutex> lock(sessionMutex_);
+    if (activeSession_) previousSession = activeSession_->cdmSessionId;
+    activeSession_.reset();
+  }
+  if (!previousSession.empty()) {
+    postLifecycle([this, previousSession] { cdm_->closeSession(previousSession); });
+  }
 }
 
 void AudioPlayer::setState(PlaybackState s) {
-  if (state_ == s) return;
-  state_ = s;
+  if (state_.load(std::memory_order_relaxed) == s) return;
+  state_.store(s, std::memory_order_relaxed);
   if (s == PlaybackState::Playing) {
     // The stall watchdog starts counting when playback claims to run.
-    watchdogPosMs_ = -1;
-    watchdogReported_ = false;
-    watchdogSince_ = std::chrono::steady_clock::now();
+    watchdogPosMs_.store(-1, std::memory_order_relaxed);
+    watchdogReported_.store(false, std::memory_order_relaxed);
+    watchdogSince_.store(std::chrono::steady_clock::now(), std::memory_order_relaxed);
   }
-  if (pollTimer_) {
-    if (s == PlaybackState::Playing || s == PlaybackState::Loading) {
-      if (!pollTimer_->isActive()) pollTimer_->start();
-    } else {
-      pollTimer_->stop();
-    }
-  }
+  polling_.store(s == PlaybackState::Playing || s == PlaybackState::Loading,
+                 std::memory_order_relaxed);
   emit stateChanged(s);
 }
 
 void AudioPlayer::cancelWorker() {
-  generation_.fetch_add(1, std::memory_order_relaxed);
-  cancelFlag_.store(true, std::memory_order_relaxed);
-  if (worker_.joinable()) {
-    const auto started = std::chrono::steady_clock::now();
-    worker_.join();
-    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                               std::chrono::steady_clock::now() - started)
-                               .count();
-    if (elapsedMs > 500) {
-      traceStream(QStringLiteral("worker join took %1 ms").arg(elapsedMs));
-    }
+  {
+    std::lock_guard<std::recursive_mutex> lock(generationMutex_);
+    generation_.fetch_add(1, std::memory_order_relaxed);
   }
-  cancelFlag_.store(false, std::memory_order_relaxed);
+  if (cancelToken_) cancelToken_->store(true, std::memory_order_relaxed);
+  // Do not join: a request may still be in flight for up to 12 s and the UI
+  // must not wait for it. The generation bump makes its late results harmless.
+  if (worker_.joinable()) worker_.detach();
 }
 
 void AudioPlayer::startWorker(
@@ -311,10 +551,413 @@ void AudioPlayer::startWorker(
   decodeStats_.buffers.store(0, std::memory_order_relaxed);
   decodeStats_.inspectedNs.store(0, std::memory_order_relaxed);
   decodeStats_.silentNs.store(0, std::memory_order_relaxed);
-  decodeSince_ = std::chrono::steady_clock::time_point{};
-  decodeFallbackDone_ = false;
+  decodeSince_.store(std::chrono::steady_clock::time_point{}, std::memory_order_relaxed);
+  decodeFallbackDone_.store(false, std::memory_order_relaxed);
   const uint64_t gen = generation_.load(std::memory_order_relaxed);
-  worker_ = std::thread([this, gen, task = std::move(task)]() { task(gen, cancelFlag_); });
+  cancelToken_ = std::make_shared<std::atomic<bool>>(false);
+  auto token = cancelToken_;
+  worker_ = std::thread([this, gen, token, task = std::move(task)]() {
+    beginTraceEpoch();
+    task(gen, *token);
+  });
+}
+
+void AudioPlayer::prefetchAppleTrack(const QString& songId,
+                                     const QString& catalogId,
+                                     bool isLibraryItem,
+                                     const QString& fallbackPreviewUrl) {
+  if (developerToken_.isEmpty() || musicUserToken_.isEmpty()) return;
+  {
+    std::lock_guard<std::mutex> lock(preparedMutex_);
+    if (preparedTrack_ && preparedTrack_->songId == songId &&
+        preparedTrack_->catalogId == catalogId && preparedTrack_->isLibrary == isLibraryItem) {
+      return;
+    }
+  }
+
+  // Starting a second preparation thread while the first one is in curl/CDM
+  // would make shutdown impossible to order. Keep one in flight; a new hover
+  // request is picked up after it finishes.
+  if (prefetchBusy_.load(std::memory_order_relaxed)) return;
+
+  cancelPrefetch();
+  // Keep an already prepared track while a different one is warming: moving
+  // the pointer across a list must not discard the track the user just left.
+  if (prefetchWorker_.joinable()) prefetchWorker_.join();
+
+  auto token = std::make_shared<std::atomic<bool>>(false);
+  prefetchCancelToken_ = token;
+  prefetchBusy_.store(true, std::memory_order_relaxed);
+  const uint64_t pgen = prefetchGeneration_.load(std::memory_order_relaxed);
+  const QString devTok = developerToken_;
+  const QString userTok = musicUserToken_;
+  prefetchWorker_ = std::thread([this, pgen, token, songId, catalogId, isLibraryItem,
+                                 fallbackPreviewUrl, devTok, userTok]() {
+    beginTraceEpoch();
+    struct BusyReset {
+      std::atomic<bool>* busy;
+      ~BusyReset() { busy->store(false, std::memory_order_relaxed); }
+    } busyReset{&prefetchBusy_};
+    auto aborted = [&] {
+      return token->load(std::memory_order_relaxed) ||
+             pgen != prefetchGeneration_.load(std::memory_order_relaxed);
+    };
+    const auto headers = buildAppleHeaders(devTok, userTok);
+    std::shared_ptr<TrackSession> session = std::make_shared<TrackSession>();
+    auto discardSession = [&] {
+      if (!session->cdmSessionId.empty()) cdm_->closeSession(session->cdmSessionId);
+    };
+
+    struct WarmRequest {
+      QJsonObject body;
+      QString licenseId;
+      bool licenseLibrary = false;
+    };
+    std::vector<WarmRequest> requests;
+    if (isLibraryItem) {
+      if (!catalogId.isEmpty()) {
+        WarmRequest catalog;
+        catalog.body[QStringLiteral("salableAdamId")] = catalogId;
+        catalog.licenseId = catalogId;
+        requests.push_back(catalog);
+      }
+      if (!songId.isEmpty()) {
+        WarmRequest library;
+        library.body[QStringLiteral("universalLibraryId")] = songId;
+        library.licenseId = songId;
+        library.licenseLibrary = true;
+        requests.push_back(library);
+      }
+    } else if (!songId.isEmpty()) {
+      WarmRequest catalog;
+      catalog.body[QStringLiteral("salableAdamId")] = songId;
+      catalog.licenseId = songId;
+      requests.push_back(catalog);
+    }
+
+    QJsonObject songObj;
+    QString licenseId = songId;
+    bool requestWasLibrary = isLibraryItem;
+    bool gotPlayback = false;
+    for (const auto& request : requests) {
+      if (aborted()) return;
+      const HttpResponse wbResp = HttpClient::postJson(
+          "https://play.itunes.apple.com/WebObjects/MZPlay.woa/wa/webPlayback",
+          QJsonDocument(request.body).toJson(QJsonDocument::Compact).toStdString(), headers,
+          token.get());
+      if (aborted()) return;
+      if (!wbResp.ok()) continue;
+      const QJsonObject wbJson =
+          QJsonDocument::fromJson(QByteArray::fromStdString(wbResp.text())).object();
+      const QJsonArray songList = wbJson.value(QStringLiteral("songList")).toArray();
+      if (songList.isEmpty()) continue;
+      songObj = songList.at(0).toObject();
+      licenseId = request.licenseId;
+      requestWasLibrary = request.licenseLibrary;
+      gotPlayback = true;
+      break;
+    }
+    if (!gotPlayback) return;
+    traceStream(QStringLiteral("prefetch webPlayback id=%1").arg(licenseId));
+
+    const QString resolvedSongId = songObj.value(QStringLiteral("songId")).toString(licenseId);
+    const QString licenseUrl = songObj.value(QStringLiteral("hls-key-server-url")).toString();
+    QString playlistUrl = songObj.value(QStringLiteral("hls-playlist-url")).toString();
+    const QJsonArray assets = songObj.value(QStringLiteral("assets")).toArray();
+
+    struct WarmAsset {
+      QString url;
+      int bitRate = 0;
+      int preference = 1;
+    };
+    std::vector<WarmAsset> candidates;
+    auto addCandidate = [&](const QString& url, int bitRate, const QString& flavor = {}) {
+      if (url.isEmpty() || !url.contains(QStringLiteral(".m3u8"))) return;
+      for (const auto& c : candidates) {
+        if (c.url == url) return;
+      }
+      candidates.push_back({url, bitRate, hlsAssetPreference(flavor, url)});
+    };
+    addCandidate(playlistUrl, 0);
+    for (const auto& a : assets) {
+      const QJsonObject ao = a.toObject();
+      addCandidate(ao.value(QStringLiteral("URL")).toString(),
+                   ao.value(QStringLiteral("metadata")).toObject().value(QStringLiteral("bitRate")).toInt(),
+                   ao.value(QStringLiteral("flavor")).toString());
+    }
+    std::sort(candidates.begin(), candidates.end(),
+              [](const WarmAsset& a, const WarmAsset& b) {
+                if (a.preference != b.preference) return a.preference > b.preference;
+                return a.bitRate > b.bitRate;
+              });
+
+    QString selectedUrl;
+    std::string selectedText;
+    int selectedBitRate = 0;
+    std::vector<std::pair<QString, std::string>> deferredMasters;
+    for (const auto& candidate : candidates) {
+      if (aborted()) return;
+      const HttpResponse resp = HttpClient::get(candidate.url.toStdString(), {}, token.get());
+      if (aborted()) return;
+      if (!resp.ok()) continue;
+      const std::string text = resp.text();
+      switch (HlsPlaylist::keyKind(text)) {
+        case HlsPlaylist::KeyKind::Widevine:
+          selectedUrl = candidate.url;
+          selectedText = text;
+          selectedBitRate = candidate.bitRate;
+          break;
+        case HlsPlaylist::KeyKind::None:
+          if (selectedUrl.isEmpty()) {
+            selectedUrl = candidate.url;
+            selectedText = text;
+            selectedBitRate = candidate.bitRate;
+          }
+          continue;
+        case HlsPlaylist::KeyKind::Unsupported:
+          if (!HlsPlaylist::selectBestVariantUrl(text, candidate.url.toStdString()).empty()) {
+            deferredMasters.emplace_back(candidate.url, text);
+          }
+          continue;
+      }
+      if (!selectedUrl.isEmpty()) break;
+    }
+    if (selectedUrl.isEmpty()) {
+      for (const auto& master : deferredMasters) {
+        if (aborted()) return;
+        const std::string variantUrl =
+            HlsPlaylist::selectBestVariantUrl(master.second, master.first.toStdString());
+        if (variantUrl.empty()) continue;
+        const HttpResponse resp = HttpClient::get(variantUrl, {}, token.get());
+        if (aborted()) return;
+        if (!resp.ok()) continue;
+        const std::string text = resp.text();
+        if (HlsPlaylist::keyKind(text) == HlsPlaylist::KeyKind::Widevine) {
+          selectedUrl = QString::fromStdString(variantUrl);
+          selectedText = text;
+          break;
+        }
+      }
+    }
+    if (selectedUrl.isEmpty()) return;
+    traceStream(QStringLiteral("prefetch selected=%1").arg(selectedUrl));
+
+    std::string mediaPlaylistUrl = selectedUrl.toStdString();
+    std::string m3u8Text = selectedText;
+    const std::vector<HlsKeyInfo> masterKeys = HlsPlaylist::parseWidevineKeys(m3u8Text);
+    const std::vector<HlsKeyInfo> masterUntypedKeys = HlsPlaylist::parseUntypedKeys(m3u8Text);
+    int variantBandwidth = 0;
+    const std::string variantUrl =
+        HlsPlaylist::selectBestVariantUrl(m3u8Text, mediaPlaylistUrl, &variantBandwidth);
+    if (!variantUrl.empty()) {
+      const HttpResponse resp = HttpClient::get(variantUrl, {}, token.get());
+      if (aborted()) return;
+      if (!resp.ok()) return;
+      mediaPlaylistUrl = variantUrl;
+      m3u8Text = resp.text();
+    }
+    session->playlist = HlsPlaylist::parseMediaPlaylist(m3u8Text, mediaPlaylistUrl);
+    session->playlist.widevineKeys.insert(session->playlist.widevineKeys.end(), masterKeys.begin(),
+                                         masterKeys.end());
+    session->playlist.untypedKeys.insert(session->playlist.untypedKeys.end(),
+                                         masterUntypedKeys.begin(), masterUntypedKeys.end());
+    if (session->playlist.segments.empty() || session->playlist.initUrl.empty()) return;
+
+    const HttpResponse initResp = HttpClient::get(
+        session->playlist.initUrl, {}, token.get(), session->playlist.initHasByteRange,
+        session->playlist.initByteOffset, session->playlist.initByteLength);
+    if (aborted()) return;
+    if (!initResp.ok()) return;
+    std::string mp4Err;
+    if (!Mp4Decryptor::parseInitSegment(initResp.body.data(), initResp.body.size(),
+                                        &session->initInfo, &mp4Err)) {
+      return;
+    }
+    traceStream(QStringLiteral("prefetch init ok scheme=%1").arg(static_cast<int>(session->initInfo.scheme)));
+
+    const bool clearStream = session->initInfo.scheme == WidevineCdmHost::Scheme::Unencrypted &&
+                             session->playlist.widevineKeys.empty() &&
+                             session->playlist.untypedKeys.empty();
+    if (!clearStream) {
+      if (licenseUrl.isEmpty() || !cdmReady_) return;
+      const WidevineKey widevine = resolveWidevineKey(
+          session->initInfo, session->playlist.widevineKeys, session->playlist.untypedKeys);
+      if (widevine.pssh.empty()) return;
+
+      const QString widevineCertUrl =
+          songObj.value(QStringLiteral("widevine-cert-url")).toString();
+      if (!widevineCertUrl.isEmpty()) {
+        const std::string certUrl = widevineCertUrl.toStdString();
+        std::vector<uint8_t> certBytes;
+        bool certCached = false;
+        bool certInstalled = false;
+        {
+          std::lock_guard<std::mutex> lock(certMutex_);
+          if (certCacheUrl_ == certUrl && !certCacheBytes_.empty()) {
+            certBytes = certCacheBytes_;
+            certCached = true;
+            certInstalled = certInstalled_;
+          }
+        }
+        if (!certCached) {
+          const HttpResponse certResp = HttpClient::get(certUrl, {}, token.get());
+          if (aborted()) return;
+          if (certResp.ok() && !certResp.body.empty()) {
+            certBytes = certResp.body;
+            std::lock_guard<std::mutex> lock(certMutex_);
+            certCacheUrl_ = certUrl;
+            certCacheBytes_ = certBytes;
+          }
+        }
+        if (!certBytes.empty() && !certInstalled) {
+          std::string certErr;
+          if (cdm_->setServerCertificate(certBytes, &certErr)) {
+            std::lock_guard<std::mutex> lock(certMutex_);
+            if (certCacheUrl_ == certUrl) certInstalled_ = true;
+          }
+        }
+      }
+
+      std::vector<uint8_t> challenge;
+      std::string cdmErr;
+      if (!cdm_->createLicenseRequest(widevine.pssh, &session->cdmSessionId, &challenge, &cdmErr)) {
+        return;
+      }
+      const auto attempts = widevineLicenseAttempts(
+          widevine.uri, widevine.pssh, resolvedSongId.toStdString(), songId.toStdString(),
+          catalogId.toStdString(), requestWasLibrary, isLibraryItem);
+      if (attempts.empty()) {
+        discardSession();
+        return;
+      }
+      const bool allowRetries = licenseRetryBudget_.load(std::memory_order_relaxed) > 0;
+      const int attemptCount = allowRetries ? static_cast<int>(attempts.size()) : 1;
+      int startIndex = 0;
+      const int hintKind = licenseVariantHint_.load(std::memory_order_relaxed);
+      for (int i = 0; i < static_cast<int>(attempts.size()); ++i) {
+        if (static_cast<int>(attempts[static_cast<size_t>(i)].kind) == hintKind) {
+          startIndex = i;
+          break;
+        }
+      }
+      bool licensed = false;
+      QString licB64;
+      int winningIndex = -1;
+      int attemptsMade = 0;
+      for (int n = 0; n < attemptCount && !licensed; ++n) {
+        if (aborted()) {
+          discardSession();
+          return;
+        }
+        const int index = (startIndex + n) % attemptCount;
+        const LicenseAttempt& attempt = attempts[static_cast<size_t>(index)];
+        const HttpResponse licResp = HttpClient::postJson(
+            licenseUrl.toStdString(),
+            widevineLicenseBody(challenge, attempt.uri, attempt.adamId, attempt.isLibrary),
+            headers, token.get());
+        ++attemptsMade;
+        if (aborted()) {
+          discardSession();
+          return;
+        }
+        const QJsonObject licJson =
+            QJsonDocument::fromJson(QByteArray::fromStdString(licResp.text())).object();
+        licB64 = licJson.value(QStringLiteral("license")).toString();
+        const int licErrorCode = licJson.value(QStringLiteral("errorCode")).toInt();
+        const int licStatus = licJson.value(QStringLiteral("status")).toInt();
+        licensed = licResp.ok() && !licB64.isEmpty();
+        if (licensed) {
+          winningIndex = index;
+          break;
+        }
+        if (attemptsMade > 1) licenseRetryBudget_.fetch_sub(1, std::memory_order_relaxed);
+        if (licStatus == -1021 || licErrorCode == -42585) break;
+      }
+      if (!licensed) {
+        discardSession();
+        return;
+      }
+      if (winningIndex >= 0) {
+        licenseVariantHint_.store(static_cast<int>(attempts[static_cast<size_t>(winningIndex)].kind),
+                                  std::memory_order_relaxed);
+        licenseRetryBudget_.store(12, std::memory_order_relaxed);
+      }
+      const QByteArray licBytes = QByteArray::fromBase64(licB64.toLatin1());
+      const std::vector<uint8_t> licVec(
+          reinterpret_cast<const uint8_t*>(licBytes.constData()),
+          reinterpret_cast<const uint8_t*>(licBytes.constData()) + licBytes.size());
+      if (!cdm_->updateSession(session->cdmSessionId, licVec, &cdmErr)) {
+        discardSession();
+        return;
+      }
+      traceStream(QStringLiteral("prefetch licence ok idlen=%1").arg(session->cdmSessionId.size()));
+    }
+
+    const size_t segCount = session->playlist.segments.size();
+    session->decodedSegments.resize(segCount);
+    session->segmentStartSec.reserve(segCount);
+    double acc = 0.0;
+    for (const auto& s : session->playlist.segments) {
+      session->segmentStartSec.push_back(acc);
+      acc += s.durationSec;
+    }
+
+    const auto& first = session->playlist.segments.front();
+    const HttpResponse firstResp = HttpClient::get(first.url, {}, token.get(), first.hasByteRange,
+                                                  first.byteOffset, first.byteLength);
+    if (aborted()) {
+      discardSession();
+      return;
+    }
+    if (!firstResp.ok()) {
+      discardSession();
+      return;
+    }
+    std::string decErr;
+    std::vector<DecryptedAudioFrame> frames;
+    if (!Mp4Decryptor::decryptMediaSegment(firstResp.body.data(), firstResp.body.size(),
+                                           session->initInfo, *cdm_, &frames, &decErr,
+                                           token.get())) {
+      discardSession();
+      return;
+    }
+    if (aborted()) {
+      discardSession();
+      return;
+    }
+    session->decodedSegments[0] = std::move(frames);
+    traceStream(QStringLiteral("prefetch first segment frames=%1").arg(session->decodedSegments[0].size()));
+
+    const int effectiveBitRate = variantBandwidth > 0 ? variantBandwidth : selectedBitRate * 1000;
+    auto prepared = std::make_shared<PreparedTrack>();
+    prepared->songId = songId;
+    prepared->catalogId = catalogId;
+    prepared->isLibrary = isLibraryItem;
+    prepared->fallbackPreviewUrl = fallbackPreviewUrl;
+    prepared->licenseUrl = licenseUrl;
+    prepared->quality = qualityLabelForBandwidth(effectiveBitRate);
+    prepared->totalMs = static_cast<qint64>(session->playlist.totalDurationSec * 1000.0);
+    prepared->session = session;
+
+    std::shared_ptr<PreparedTrack> replaced;
+    {
+      std::lock_guard<std::mutex> lock(preparedMutex_);
+      if (aborted()) {
+        discardSession();
+        return;
+      }
+      replaced = std::move(preparedTrack_);
+      preparedTrack_ = std::move(prepared);
+    }
+    if (replaced && replaced->session && !replaced->session->cdmSessionId.empty()) {
+      const std::string oldId = replaced->session->cdmSessionId;
+      postLifecycle([this, oldId] { cdm_->closeSession(oldId); });
+    }
+    traceStream(QStringLiteral("prefetch ready id=%1 frames=%2 total=%3")
+                    .arg(songId)
+                    .arg(session->decodedSegments[0].size())
+                    .arg(static_cast<qlonglong>(session->playlist.totalDurationSec * 1000.0)));
+  });
 }
 
 void AudioPlayer::playAppleTrack(const QString& songId,
@@ -325,8 +968,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
   // once the init segment says the stream is encrypted.
   if (developerToken_.isEmpty() || musicUserToken_.isEmpty()) {
     if (!fallbackPreviewUrl.isEmpty()) {
-      qualityLabel_ = QStringLiteral("Preview");
-      emit qualityChanged(qualityLabel_);
+      setQualityLabel(QStringLiteral("Preview"));
       playDirectUrl(fallbackPreviewUrl);
       return;
     }
@@ -334,45 +976,119 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     return;
   }
 
-  fallbackPreviewUrl_ = fallbackPreviewUrl;
-  decodeFallbackDone_ = false;
+  // Take a warmed next-track session before cancelling its producer. It was
+  // licensed while the previous track played, so this path skips webPlayback,
+  // the licence request and the first segment fetch/decrypt entirely.
+  cancelPrefetch();
+  std::shared_ptr<PreparedTrack> prepared;
+  {
+    std::lock_guard<std::mutex> lock(preparedMutex_);
+    if (preparedTrack_ && preparedTrack_->songId == songId &&
+        preparedTrack_->catalogId == catalogId && preparedTrack_->isLibrary == isLibraryItem) {
+      prepared = std::move(preparedTrack_);
+      preparedTrack_.reset();
+    }
+  }
+  if (!prepared) clearPreparedTrack();
+
+  // Invalidate the previous worker before teardown is queued: its late
+  // failures and preview fallbacks must not touch the track that replaces it.
+  cancelWorker();
 
   // Show the buffering state before the synchronous teardown and CDM session
   // close: the click must feel immediate even when the old sink takes a moment.
   seekBaseMs_.store(0, std::memory_order_relaxed);
-  durationMs_ = 0;
+  seekPending_.store(false, std::memory_order_relaxed);
+  durationMs_.store(0, std::memory_order_relaxed);
   emit durationChanged(0);
   emit positionChanged(0);
   setState(PlaybackState::Loading);
 
-  teardownPipeline();
+  // Tearing the old pipeline down here blocked the UI whenever the PipeWire
+  // sink was slow. The lifecycle thread runs it in order before the new
+  // worker's setup, so the click returns immediately.
+  std::string previousCdmSession;
   {
     std::lock_guard<std::mutex> lock(sessionMutex_);
-    if (activeSession_ && !activeSession_->cdmSessionId.empty()) {
-      cdm_->closeSession(activeSession_->cdmSessionId);
-    }
+    fallbackPreviewUrl_ = fallbackPreviewUrl;
+    decodeFallbackDone_.store(false, std::memory_order_relaxed);
+    if (activeSession_) previousCdmSession = activeSession_->cdmSessionId;
     activeSession_.reset();
   }
+  postLifecycle([this, previousCdmSession] {
+    if (!previousCdmSession.empty()) cdm_->closeSession(previousCdmSession);
+    teardownPipeline();
+  });
 
   const QString devTok = developerToken_;
   const QString userTok = musicUserToken_;
 
-  startWorker([this, songId, catalogId, isLibraryItem, fallbackPreviewUrl, devTok, userTok](
-                  uint64_t gen, const std::atomic<bool>& cancel) {
+  startWorker([this, songId, catalogId, isLibraryItem, fallbackPreviewUrl, devTok, userTok,
+               prepared](uint64_t gen, const std::atomic<bool>& cancel) {
     auto aborted = [&]() {
       return cancel.load(std::memory_order_relaxed) ||
              gen != generation_.load(std::memory_order_relaxed);
     };
+    auto postIfCurrent = [this, gen](std::function<void()> fn) {
+      QMetaObject::invokeMethod(this, [this, gen, fn = std::move(fn)] {
+        if (gen != generation_.load(std::memory_order_relaxed)) return;
+        fn();
+      }, Qt::QueuedConnection);
+    };
+
+    if (prepared && prepared->session && !prepared->session->decodedSegments.empty() &&
+        !prepared->session->decodedSegments[0].empty()) {
+      auto session = prepared->session;
+      {
+        std::lock_guard<std::mutex> lock(sessionMutex_);
+        if (aborted()) return;
+        activeSession_ = session;
+      }
+
+      const qint64 totalMs = prepared->totalMs;
+      const QString qualityLabel = prepared->quality;
+      postIfCurrent([this, totalMs, qualityLabel] {
+        durationMs_.store(totalMs, std::memory_order_relaxed);
+        setQualityLabel(qualityLabel);
+        emit durationChanged(totalMs);
+      });
+
+      auto startedPromise = std::make_shared<std::promise<bool>>();
+      auto started = startedPromise->get_future();
+      postLifecycle([this, gen, session, startedPromise] {
+        if (gen != generation_.load(std::memory_order_relaxed)) {
+          startedPromise->set_value(false);
+          return;
+        }
+        teardownPipeline();
+        startedPromise->set_value(
+            setupAacPipeline(session->initInfo.audioSpecificConfig, session->initInfo.sampleRate,
+                             session->initInfo.channelCount));
+      });
+      if (!started.get()) {
+        postIfCurrent([this] {
+          setState(PlaybackState::Stopped);
+          emit errorOccurred(QStringLiteral(
+              "GStreamer/PipeWire konnte die Audioausgabe nicht starten – bitte Ausgabegerät prüfen."));
+        });
+        return;
+      }
+
+      traceStream(QStringLiteral("prepared play id=%1 frames=%2")
+                      .arg(songId)
+                      .arg(session->decodedSegments[0].size()));
+      pushFramesForSegmentRange(session, 0, 0, gen, cancel);
+      return;
+    }
 
     // Every dead end before a license ends in the same preview fallback.
-    auto fallbackToPreview = [this, fallbackPreviewUrl](const QString& reason) {
+    auto fallbackToPreview = [this, fallbackPreviewUrl, &postIfCurrent](const QString& reason) {
       if (fallbackPreviewUrl.isEmpty()) return false;
-      QMetaObject::invokeMethod(this, [this, fallbackPreviewUrl, reason] {
-        qualityLabel_ = QStringLiteral("Preview");
-        emit qualityChanged(qualityLabel_);
+      postIfCurrent([this, fallbackPreviewUrl, reason] {
+        setQualityLabel(QStringLiteral("Preview"));
         if (!reason.isEmpty()) emit errorOccurred(reason);
         playDirectUrl(fallbackPreviewUrl);
-      }, Qt::QueuedConnection);
+      });
       return true;
     };
 
@@ -440,14 +1156,14 @@ void AudioPlayer::playAppleTrack(const QString& songId,
 
     if (!gotPlayback) {
       if (fallbackToPreview({})) return;
-      QMetaObject::invokeMethod(this, [this, playbackStatus] {
+      postIfCurrent([this, playbackStatus] {
         setState(PlaybackState::Stopped);
         emit errorOccurred(
             playbackStatus > 0
                 ? QStringLiteral("webPlayback HTTP %1 – kein Stream für diesen Titel.")
                       .arg(playbackStatus)
                 : QStringLiteral("Apple Music hat keinen Stream für diesen Titel geliefert."));
-      }, Qt::QueuedConnection);
+      });
       return;
     }
 
@@ -496,28 +1212,148 @@ void AudioPlayer::playAppleTrack(const QString& songId,
          directExtension == QStringLiteral("aac"));
     if (playlistUrl.isEmpty() && uploadAsset) {
       traceStream(QStringLiteral("direct upload asset: %1").arg(directUrl));
-      QMetaObject::invokeMethod(this, [this, directUrl] {
-        qualityLabel_ = QStringLiteral("Upload");
-        emit qualityChanged(qualityLabel_);
+      postIfCurrent([this, directUrl] {
+        setQualityLabel(QStringLiteral("Upload"));
         playDirectUrl(directUrl);
-      }, Qt::QueuedConnection);
+      });
       return;
     }
 
-    if (playlistUrl.isEmpty() || licenseUrl.isEmpty()) {
-      QMetaObject::invokeMethod(this, [this] {
+    // Apple's webPlayback response describes one track with several HLS
+    // assets. Their order is not a supported format: the first asset is often
+    // FairPlay (`cphq`), while a later one (`rphq`) is ISO-23001-7/CENC and can
+    // be licensed by the bundled Widevine CDM. Pick the playlist by inspecting
+    // its EXT-X-KEY, never by asset order.
+    struct PlaylistAsset {
+      QString url;
+      int bitRate = 0;
+      int preference = 1;
+    };
+    std::vector<PlaylistAsset> candidates;
+    auto addCandidate = [&candidates](const QString& u, int bitRate, const QString& flavor = {}) {
+      if (u.isEmpty() || !u.contains(QStringLiteral(".m3u8"))) return;
+      for (const auto& c : candidates) {
+        if (c.url == u) return;
+      }
+      candidates.push_back({u, bitRate, hlsAssetPreference(flavor, u)});
+    };
+    addCandidate(songObj.value(QStringLiteral("hls-playlist-url")).toString(), 0);
+    for (const auto& a : assets) {
+      const QJsonObject ao = a.toObject();
+      const QString u = ao.value(QStringLiteral("URL")).toString();
+      const int bitRate =
+          ao.value(QStringLiteral("metadata")).toObject().value(QStringLiteral("bitRate")).toInt();
+      addCandidate(u, bitRate, ao.value(QStringLiteral("flavor")).toString());
+    }
+    std::sort(candidates.begin(), candidates.end(),
+              [](const PlaylistAsset& a, const PlaylistAsset& b) {
+                if (a.preference != b.preference) return a.preference > b.preference;
+                return a.bitRate > b.bitRate;
+              });
+
+    QString selectedUrl;
+    std::string selectedText;
+    QString clearUrl;
+    std::string clearText;
+    struct DeferredMaster {
+      QString url;
+      std::string text;
+      int bitRate = 0;
+    };
+    std::vector<DeferredMaster> deferredMasters;
+    int selectedBitRate = 0;
+    bool sawUnsupportedEncryption = false;
+    for (const auto& candidate : candidates) {
+      if (aborted()) return;
+      const HttpResponse playlistResp =
+          HttpClient::get(candidate.url.toStdString(), {}, &cancel);
+      if (aborted()) return;
+      if (!playlistResp.ok()) continue;
+      const std::string text = playlistResp.text();
+      switch (HlsPlaylist::keyKind(text)) {
+        case HlsPlaylist::KeyKind::Widevine:
+          selectedUrl = candidate.url;
+          selectedText = text;
+          selectedBitRate = candidate.bitRate;
+          break;
+        case HlsPlaylist::KeyKind::None:
+          // A clear playlist is playable too, but Widevine wins if another
+          // asset offers it.
+          if (clearUrl.isEmpty()) {
+            clearUrl = candidate.url;
+            clearText = text;
+            selectedBitRate = candidate.bitRate;
+          }
+          continue;
+        case HlsPlaylist::KeyKind::Unsupported:
+          // A master can carry a FairPlay session key while one of its
+          // variants is Widevine. Keep every such master and classify its
+          // variants after all direct assets were considered; otherwise the
+          // first FairPlay master would shadow a later playable one.
+          if (!HlsPlaylist::selectBestVariantUrl(text, candidate.url.toStdString()).empty()) {
+            deferredMasters.push_back({candidate.url, text, candidate.bitRate});
+          }
+          sawUnsupportedEncryption = true;
+          continue;
+      }
+      if (!selectedUrl.isEmpty()) break;
+    }
+    if (selectedUrl.isEmpty() && !clearUrl.isEmpty()) {
+      selectedUrl = clearUrl;
+      selectedText = std::move(clearText);
+    }
+    if (selectedUrl.isEmpty()) {
+      QString deferredClearUrl;
+      std::string deferredClearText;
+      int deferredClearBitRate = 0;
+      bool deferredFetchFailed = false;
+      for (auto& master : deferredMasters) {
+        const std::string variantUrl =
+            HlsPlaylist::selectBestVariantUrl(master.text, master.url.toStdString());
+        if (variantUrl.empty()) continue;
+        const HttpResponse variantResp = HttpClient::get(variantUrl, {}, &cancel);
+        if (aborted()) return;
+        if (!variantResp.ok()) {
+          deferredFetchFailed = true;
+          continue;
+        }
+        const std::string variantText = variantResp.text();
+        const HlsPlaylist::KeyKind kind = HlsPlaylist::keyKind(variantText);
+        if (kind == HlsPlaylist::KeyKind::Widevine) {
+          selectedUrl = QString::fromStdString(variantUrl);
+          selectedText = variantText;
+          selectedBitRate = master.bitRate;
+          break;
+        }
+        if (kind == HlsPlaylist::KeyKind::None && deferredClearUrl.isEmpty()) {
+          deferredClearUrl = QString::fromStdString(variantUrl);
+          deferredClearText = variantText;
+          deferredClearBitRate = master.bitRate;
+        }
+      }
+      if (selectedUrl.isEmpty() && !deferredClearUrl.isEmpty()) {
+        selectedUrl = deferredClearUrl;
+        selectedText = std::move(deferredClearText);
+        selectedBitRate = deferredClearBitRate;
+      }
+      if (selectedUrl.isEmpty() && deferredFetchFailed) {
+        sawUnsupportedEncryption = false;
+      }
+    }
+    if (selectedUrl.isEmpty()) {
+      const QString reason = sawUnsupportedEncryption
+          ? QStringLiteral("Dieser Titel ist mit Apple FairPlay geschützt – Vorschau läuft.")
+          : QStringLiteral("Apple liefert für diesen Titel keine abspielbare Variante – Vorschau läuft.");
+      if (fallbackToPreview(reason)) return;
+      postIfCurrent([this, reason] {
         setState(PlaybackState::Stopped);
-        emit errorOccurred(QStringLiteral("Fehlende HLS- oder Lizenz-URL in webPlayback-Antwort."));
-      }, Qt::QueuedConnection);
+        emit errorOccurred(reason);
+      });
       return;
     }
 
-    // Fetch HLS playlist (handle master -> variant indirection if needed)
-    HttpResponse m3u8Resp = HttpClient::get(playlistUrl.toStdString(), {}, &cancel);
-    if (aborted() || !m3u8Resp.ok()) return;
-
-    std::string mediaPlaylistUrl = playlistUrl.toStdString();
-    std::string m3u8Text = m3u8Resp.text();
+    std::string mediaPlaylistUrl = selectedUrl.toStdString();
+    std::string m3u8Text = std::move(selectedText);
     // Apple ships the Widevine PSSH as `#EXT-X-SESSION-KEY` of the master playlist,
     // so read the keys before the master gets replaced by the selected variant.
     const std::vector<HlsKeyInfo> masterKeys = HlsPlaylist::parseWidevineKeys(m3u8Text);
@@ -527,9 +1363,29 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         HlsPlaylist::selectBestVariantUrl(m3u8Text, mediaPlaylistUrl, &variantBandwidth);
     if (!variantUrl.empty()) {
       HttpResponse varResp = HttpClient::get(variantUrl, {}, &cancel);
-      if (aborted() || !varResp.ok()) return;
+      if (aborted()) return;
+      if (!varResp.ok()) {
+        const QString reason =
+            QStringLiteral("Apple liefert die HLS-Variante nicht – Vorschau läuft.");
+        if (fallbackToPreview(reason)) return;
+        postIfCurrent([this, reason] {
+          setState(PlaybackState::Stopped);
+          emit errorOccurred(reason);
+        });
+        return;
+      }
       mediaPlaylistUrl = variantUrl;
       m3u8Text = varResp.text();
+      if (HlsPlaylist::keyKind(m3u8Text) == HlsPlaylist::KeyKind::Unsupported) {
+        const QString reason =
+            QStringLiteral("Dieser Titel ist mit Apple FairPlay geschützt – Vorschau läuft.");
+        if (fallbackToPreview(reason)) return;
+        postIfCurrent([this, reason] {
+          setState(PlaybackState::Stopped);
+          emit errorOccurred(reason);
+        });
+        return;
+      }
     }
 
     auto session = std::make_shared<TrackSession>();
@@ -545,10 +1401,13 @@ void AudioPlayer::playAppleTrack(const QString& songId,
                     .arg(session->playlist.widevineKeys.size())
                     .arg(session->playlist.untypedKeys.size()));
     if (session->playlist.segments.empty() || session->playlist.initUrl.empty()) {
-      QMetaObject::invokeMethod(this, [this] {
+      const QString reason =
+          QStringLiteral("Apple liefert eine unvollständige HLS-Playlist – Vorschau läuft.");
+      if (fallbackToPreview(reason)) return;
+      postIfCurrent([this, reason] {
         setState(PlaybackState::Stopped);
-        emit errorOccurred(QStringLiteral("Leere HLS-Playlist erhalten."));
-      }, Qt::QueuedConnection);
+        emit errorOccurred(reason);
+      });
       return;
     }
 
@@ -556,15 +1415,28 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     const HttpResponse initResp = HttpClient::get(
         session->playlist.initUrl, {}, &cancel, session->playlist.initHasByteRange,
         session->playlist.initByteOffset, session->playlist.initByteLength);
-    if (aborted() || !initResp.ok()) return;
+    if (aborted()) return;
+    if (!initResp.ok()) {
+      const QString reason =
+          QStringLiteral("Apple liefert das HLS-Init-Segment nicht – Vorschau läuft.");
+      if (fallbackToPreview(reason)) return;
+      postIfCurrent([this, reason] {
+        setState(PlaybackState::Stopped);
+        emit errorOccurred(reason);
+      });
+      return;
+    }
 
     std::string mp4Err;
     if (!Mp4Decryptor::parseInitSegment(initResp.body.data(), initResp.body.size(),
                                         &session->initInfo, &mp4Err)) {
-      QMetaObject::invokeMethod(this, [this, mp4Err] {
+      const QString reason = QStringLiteral(
+          "Apple liefert ein unlesbares HLS-Init-Segment – Vorschau läuft.");
+      if (fallbackToPreview(reason)) return;
+      postIfCurrent([this, reason, mp4Err] {
         setState(PlaybackState::Stopped);
-        emit errorOccurred(QString::fromStdString(mp4Err));
-      }, Qt::QueuedConnection);
+        emit errorOccurred(reason + QStringLiteral(" (%1)").arg(QString::fromStdString(mp4Err)));
+      });
       return;
     }
 
@@ -583,22 +1455,28 @@ void AudioPlayer::playAppleTrack(const QString& songId,
                     .arg(needsLicense));
 
     if (needsLicense) {
+      if (licenseUrl.isEmpty()) {
+        const QString reason =
+            QStringLiteral("Apple liefert für diesen Titel keine Lizenz-URL – Vorschau läuft.");
+        if (fallbackToPreview(reason)) return;
+        postIfCurrent([this, reason] {
+          setState(PlaybackState::Stopped);
+          emit errorOccurred(reason);
+        });
+        return;
+      }
       if (!cdmReady_) {
         if (fallbackToPreview(
                 QStringLiteral("Widevine CDM (libwidevinecdm.so) nicht gefunden – Vorschau läuft."))) {
           return;
         }
-        QMetaObject::invokeMethod(this, [this] {
+        postIfCurrent([this] {
           setState(PlaybackState::Stopped);
           emit errorOccurred(QStringLiteral("Widevine CDM (libwidevinecdm.so) nicht gefunden."));
-        }, Qt::QueuedConnection);
+        });
         return;
       }
 
-      // No service certificate: the direct Apple Music clients that license
-      // playback successfully open a plain CDM session, and SetServerCertificate
-      // is the one protocol step they do not perform. Apple's license endpoint
-      // decides on the challenge it receives, not on this local step.
       const WidevineKey widevine = resolveWidevineKey(
           session->initInfo, session->playlist.widevineKeys, session->playlist.untypedKeys);
       const std::vector<uint8_t>& pssh = widevine.pssh;
@@ -615,20 +1493,69 @@ void AudioPlayer::playAppleTrack(const QString& songId,
                 "Für diesen Titel liefert Apple keine Widevine-Daten – Vorschau läuft."))) {
           return;
         }
-        QMetaObject::invokeMethod(this, [this] {
+        postIfCurrent([this] {
           setState(PlaybackState::Stopped);
           emit errorOccurred(QStringLiteral("Für diesen Titel liefert Apple keine Widevine-Daten."));
-        }, Qt::QueuedConnection);
+        });
         return;
+      }
+
+      // Apple's webPlayback response exposes the Widevine service certificate
+      // separately. CDM 4.10 rejects an UpdateSession whose license was issued
+      // for a service certificate the session never installed (invalid state),
+      // so install it before creating the session.
+      const QString widevineCertUrl =
+          songObj.value(QStringLiteral("widevine-cert-url")).toString();
+      if (!widevineCertUrl.isEmpty()) {
+        const std::string certUrl = widevineCertUrl.toStdString();
+        std::vector<uint8_t> certBytes;
+        bool certCached = false;
+        bool certInstalled = false;
+        {
+          std::lock_guard<std::mutex> lock(certMutex_);
+          if (certCacheUrl_ == certUrl && !certCacheBytes_.empty()) {
+            certBytes = certCacheBytes_;
+            certCached = true;
+            certInstalled = certInstalled_;
+          }
+        }
+        if (!certCached) {
+          const HttpResponse certResp = HttpClient::get(certUrl, {}, &cancel);
+          if (aborted()) return;
+          if (certResp.ok() && !certResp.body.empty()) {
+            certBytes = certResp.body;
+            std::lock_guard<std::mutex> lock(certMutex_);
+            certCacheUrl_ = certUrl;
+            certCacheBytes_ = certBytes;
+          }
+          traceStream(QStringLiteral("widevine cert http=%1 bytes=%2 cached=0")
+                          .arg(certResp.statusCode)
+                          .arg(certResp.body.size()));
+        } else {
+          traceStream(QStringLiteral("widevine cert cached bytes=%1 installed=%2")
+                          .arg(certBytes.size())
+                          .arg(certInstalled));
+        }
+        if (!certBytes.empty() && !certInstalled) {
+          std::string certErr;
+          const bool certOk = cdm_->setServerCertificate(certBytes, &certErr);
+          if (certOk) {
+            std::lock_guard<std::mutex> lock(certMutex_);
+            if (certCacheUrl_ == certUrl) certInstalled_ = true;
+          }
+          traceStream(QStringLiteral("widevine cert install ok=%1 err=%2")
+                          .arg(certOk)
+                          .arg(QString::fromStdString(certErr)));
+        }
       }
 
       std::vector<uint8_t> challenge;
       std::string cdmErr;
       if (!cdm_->createLicenseRequest(pssh, &session->cdmSessionId, &challenge, &cdmErr)) {
-        QMetaObject::invokeMethod(this, [this, cdmErr] {
+        postIfCurrent([this, cdmErr] {
           setState(PlaybackState::Stopped);
           emit errorOccurred(QString::fromStdString(cdmErr));
-        }, Qt::QueuedConnection);
+        });
         return;
       }
 
@@ -644,10 +1571,10 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         cdm_->closeSession(session->cdmSessionId);
         const QString reason = QStringLiteral("Für diesen Titel fehlt eine Lizenz-ID – Vorschau läuft.");
         if (fallbackToPreview(reason)) return;
-        QMetaObject::invokeMethod(this, [this, reason] {
+        postIfCurrent([this, reason] {
           setState(PlaybackState::Stopped);
           emit errorOccurred(reason);
-        }, Qt::QueuedConnection);
+        });
         return;
       }
       // Extra variants are a bounded resource: once the session used them up,
@@ -746,10 +1673,10 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         // A refused license must not leave the user with silence: play the
         // preview and keep the reason visible.
         if (fallbackToPreview(reason)) return;
-        QMetaObject::invokeMethod(this, [this, reason] {
+        postIfCurrent([this, reason] {
           setState(PlaybackState::Stopped);
           emit errorOccurred(reason);
-        }, Qt::QueuedConnection);
+        });
         return;
       }
 
@@ -765,13 +1692,16 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       const std::vector<uint8_t> licVec(
           reinterpret_cast<const uint8_t*>(licBytes.constData()),
           reinterpret_cast<const uint8_t*>(licBytes.constData()) + licBytes.size());
+      traceStream(QStringLiteral("update session idlen=%1 license=%2B")
+                      .arg(session->cdmSessionId.size())
+                      .arg(licBytes.size()));
       if (!cdm_->updateSession(session->cdmSessionId, licVec, &cdmErr)) {
         cdm_->closeSession(session->cdmSessionId);
         if (fallbackToPreview(QString::fromStdString(cdmErr))) return;
-        QMetaObject::invokeMethod(this, [this, cdmErr] {
+        postIfCurrent([this, cdmErr] {
           setState(PlaybackState::Stopped);
           emit errorOccurred(QString::fromStdString(cdmErr));
-        }, Qt::QueuedConnection);
+        });
         return;
       }
     }
@@ -788,27 +1718,48 @@ void AudioPlayer::playAppleTrack(const QString& songId,
 
     {
       std::lock_guard<std::mutex> lock(sessionMutex_);
+      if (aborted()) return;
       activeSession_ = session;
     }
 
     const qint64 totalMs = static_cast<qint64>(session->playlist.totalDurationSec * 1000.0);
-    if (!setupAacPipeline(session->initInfo.audioSpecificConfig, session->initInfo.sampleRate,
-                          session->initInfo.channelCount)) {
-      QMetaObject::invokeMethod(this, [this] {
+    // The lifecycle thread owns every pipeline change. Queue this start behind
+    // the teardown that the click posted and wait for it here, in the worker:
+    // setting up the pipeline on this thread while the lifecycle thread tears
+    // the previous one down would race on gst_->pipeline.
+    auto startedPromise = std::make_shared<std::promise<bool>>();
+    auto started = startedPromise->get_future();
+    postLifecycle([this, gen, session, startedPromise] {
+      if (gen != generation_.load(std::memory_order_relaxed)) {
+        startedPromise->set_value(false);
+        return;
+      }
+      teardownPipeline();
+      startedPromise->set_value(
+          setupAacPipeline(session->initInfo.audioSpecificConfig, session->initInfo.sampleRate,
+                           session->initInfo.channelCount));
+    });
+    if (!started.get()) {
+      postIfCurrent([this] {
         setState(PlaybackState::Stopped);
-        emit errorOccurred(QStringLiteral("GStreamer PipeWire Pipeline konnte nicht gestartet werden."));
-      }, Qt::QueuedConnection);
+        emit errorOccurred(QStringLiteral(
+            "GStreamer/PipeWire konnte die Audioausgabe nicht starten – bitte Ausgabegerät prüfen."));
+      });
       return;
     }
 
-    const QString qualityLabel = qualityLabelForBandwidth(variantBandwidth);
-    QMetaObject::invokeMethod(this, [this, totalMs, qualityLabel] {
-      durationMs_ = totalMs;
-      qualityLabel_ = qualityLabel;
+    // `metadata.bitRate` is in kbit/s, while the variant bandwidth is in bit/s.
+    const int effectiveBitRate = variantBandwidth > 0 ? variantBandwidth : selectedBitRate * 1000;
+    const QString qualityLabel = qualityLabelForBandwidth(effectiveBitRate);
+    // Do not claim Playing until the first decoded buffer reached the sink.
+    // Setting it here made the spinner disappear while the segment was still
+    // being fetched/decrypted, so a click looked like a silent pause. The
+    // state flips in pushFramesForSegmentRange() when audio actually starts.
+    postIfCurrent([this, totalMs, qualityLabel] {
+      durationMs_.store(totalMs, std::memory_order_relaxed);
+      setQualityLabel(qualityLabel);
       emit durationChanged(totalMs);
-      emit qualityChanged(qualityLabel_);
-      setState(PlaybackState::Playing);
-    }, Qt::QueuedConnection);
+    });
 
     pushFramesForSegmentRange(session, 0, 0, gen, cancel);
   });
@@ -823,13 +1774,24 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
     return cancel.load(std::memory_order_relaxed) ||
            gen != generation_.load(std::memory_order_relaxed);
   };
-  auto fail = [this, &aborted](const QString& reason) {
+  auto fail = [this, gen, &aborted](const QString& reason) {
     // A track switch cancels the worker; its late decryption result must not
     // stop the track that already replaced it.
     if (aborted()) return;
-    QMetaObject::invokeMethod(this, [this, reason] { stopWithError(reason); },
-                              Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, [this, gen, reason] {
+      if (gen != generation_.load(std::memory_order_relaxed)) return;
+      stopWithError(reason);
+    }, Qt::QueuedConnection);
   };
+
+  traceStream(QStringLiteral("push begin startSeg=%1 seekPts=%2").arg(startSeg).arg(seekPtsNs));
+  // Do not flush yet. If the target segment still has to be fetched/decrypted,
+  // the old audio keeps playing instead of leaving a second of silence; the
+  // flush happens immediately before the first new buffer below. seekMs(0)
+  // has startSeg 0 and seekPts 0, so the pending flag is the only thing that
+  // distinguishes it from a normal initial start.
+  bool pendingFlush = startSeg > 0 || seekPtsNs > 0 ||
+                      seekPending_.load(std::memory_order_relaxed);
 
   for (size_t i = startSeg; i < session->playlist.segments.size(); ++i) {
     if (aborted()) return;
@@ -842,8 +1804,12 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
 
     if (frames.empty()) {
       const auto& seg = session->playlist.segments[i];
+      traceStream(QStringLiteral("segment fetch start i=%1 url=%2").arg(i).arg(QString::fromStdString(seg.url)));
       const HttpResponse segResp = HttpClient::get(seg.url, {}, &cancel, seg.hasByteRange,
                                                    seg.byteOffset, seg.byteLength);
+      traceStream(QStringLiteral("segment fetch done i=%1 status=%2 bytes=%3 err=%4")
+                      .arg(i).arg(segResp.statusCode).arg(segResp.body.size())
+                      .arg(QString::fromStdString(segResp.error)));
       if (aborted()) return;
       if (!segResp.ok()) {
         // Silence is not an acceptable error state: say why the segment is
@@ -859,14 +1825,28 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
       }
 
       std::string decErr;
+      traceStream(QStringLiteral("segment decrypt start i=%1").arg(i));
       if (!Mp4Decryptor::decryptMediaSegment(segResp.body.data(), segResp.body.size(),
-                                             session->initInfo, *cdm_, &frames, &decErr)) {
+                                             session->initInfo, *cdm_, &frames, &decErr,
+                                             &cancel)) {
+        if (aborted()) return;
+        traceStream(QStringLiteral("segment decrypt failed i=%1 err=%2").arg(i).arg(QString::fromStdString(decErr)));
         fail(QString::fromStdString(decErr));
         return;
       }
+      traceStream(QStringLiteral("segment decrypt done i=%1 frames=%2").arg(i).arg(frames.size()));
 
       std::lock_guard<std::mutex> lock(session->segMutex);
       session->decodedSegments[i] = frames;
+    }
+
+    if (i < 2 && !frames.empty()) {
+      traceStream(QStringLiteral("segment %1 frames=%2 firstPts=%3 dur=%4 lastPts=%5")
+                      .arg(i)
+                      .arg(frames.size())
+                      .arg(frames.front().ptsNs)
+                      .arg(frames.front().durationNs)
+                      .arg(frames.back().ptsNs));
     }
 
     GstElement* appsrcRef = nullptr;
@@ -875,6 +1855,28 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
       appsrcRef = gst_->appsrc ? GST_ELEMENT(gst_object_ref(gst_->appsrc)) : nullptr;
     }
     if (!appsrcRef) return;
+
+    if (pendingFlush) {
+      // The actual first PTS is the true zero for this segment. Using the
+      // duration-derived segment start here made the sink wait through the
+      // timestamp gap after a seek.
+      if (!frames.empty()) seekPtsNs = frames.front().ptsNs;
+      // The decoded frame PTS, not the EXTINF estimate, is the timeline the
+      // audio will actually play. Rebase the UI clock to it at the same moment
+      // as the flush, and keep the old pipeline's clock from overwriting the
+      // target while the seek was still pending.
+      const qint64 actualMs = static_cast<qint64>(seekPtsNs / 1000000ULL);
+      seekBaseMs_.store(actualMs, std::memory_order_relaxed);
+      lastPositionMs_.store(actualMs, std::memory_order_relaxed);
+      emit positionChanged(actualMs);
+      seekPending_.store(false, std::memory_order_relaxed);
+      gst_element_send_event(appsrcRef, gst_event_new_flush_start());
+      gst_element_send_event(appsrcRef, gst_event_new_flush_stop(TRUE));
+      pendingFlush = false;
+      traceStream(QStringLiteral("push flushed seekPts=%1 actualMs=%2")
+                      .arg(seekPtsNs)
+                      .arg(actualMs));
+    }
 
     bool pushFailed = false;
     GstFlowReturn lastFlow = GST_FLOW_OK;
@@ -909,10 +1911,23 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
         if (!aborted()) pushFailed = true;
         break;
       }
-      if (buffersPushed_.fetch_add(1, std::memory_order_relaxed) == 0) {
-        traceStream(QStringLiteral("first buffer pts=%1 ns bytes=%2")
+      const uint64_t pushed = buffersPushed_.fetch_add(1, std::memory_order_relaxed);
+      if (pushed < 3) {
+        traceStream(QStringLiteral("push #%1 pts=%2 dur=%3 bytes=%4")
+                        .arg(pushed)
                         .arg(f.ptsNs)
+                        .arg(f.durationNs)
                         .arg(f.data.size()));
+      }
+      if (pushed == 0 && state_.load(std::memory_order_relaxed) == PlaybackState::Loading) {
+        // The spinner stays up until the decoder has real audio to play, not
+        // merely until the network requests finished.
+        QMetaObject::invokeMethod(this, [this, gen] {
+          if (gen != generation_.load(std::memory_order_relaxed)) return;
+          if (state_.load(std::memory_order_relaxed) == PlaybackState::Loading) {
+            setState(PlaybackState::Playing);
+          }
+        }, Qt::QueuedConnection);
       }
     }
     gst_object_unref(appsrcRef);
@@ -941,19 +1956,26 @@ void AudioPlayer::playDirectUrl(const QString& url) {
 }
 
 void AudioPlayer::startPreview(const QString& url) {
+  postLifecycle([this, url] { startPreviewOnLifecycle(url); });
+}
+
+void AudioPlayer::startPreviewOnLifecycle(const QString& url) {
   // A preview replaces the full track completely: without dropping the old
   // session, seekMs() would take the HLS branch and silently do nothing, and the
-  // Widevine session would stay open until the next track.
+  // Widevine session would stay open until the next track. Close it outside the
+  // lock: a decrypting old worker holds the CDM mutex, and the GUI must not wait
+  // behind that close in a later playAppleTrack()/seekMs().
+  std::string previousSession;
   {
     std::lock_guard<std::mutex> lock(sessionMutex_);
-    if (activeSession_ && !activeSession_->cdmSessionId.empty()) {
-      cdm_->closeSession(activeSession_->cdmSessionId);
-    }
+    if (activeSession_) previousSession = activeSession_->cdmSessionId;
     activeSession_.reset();
   }
+  if (!previousSession.empty()) cdm_->closeSession(previousSession);
   teardownPipeline();
   seekBaseMs_.store(0, std::memory_order_relaxed);
-  durationMs_ = 0;
+  seekPending_.store(false, std::memory_order_relaxed);
+  durationMs_.store(0, std::memory_order_relaxed);
   emit durationChanged(0);
   emit positionChanged(0);
 
@@ -968,6 +1990,7 @@ void AudioPlayer::startPreview(const QString& url) {
 bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConfig,
                                    uint32_t sampleRate,
                                    uint16_t channels) {
+  ensureGstInit();
   // No lock here: the handles are assigned in one scoped block below, and the
   // state change must not run under gstMutex_ (the UI polls the pipeline).
   GstElement* pipeline = gst_pipeline_new("orchard-audio");
@@ -977,18 +2000,46 @@ bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConf
   if (!dec) dec = gst_element_factory_make("faad", "dec");
   GstElement* conv = gst_element_factory_make("audioconvert", "conv");
   GstElement* resamp = gst_element_factory_make("audioresample", "resamp");
+  GstElement* eq = gst_element_factory_make("equalizer-10bands", "eq");
+  GstElement* punch = gst_element_factory_make("audiodynamic", "punch");
+  GstElement* limiter = gst_element_factory_make("rglimiter", "limiter");
+  GstElement* fxCaps = gst_element_factory_make("capsfilter", "fx-caps");
   GstElement* vol = gst_element_factory_make("volume", "vol");
   GstElement* sink = createPreferredAudioSink();
 
   if (!pipeline || !appsrc || !parse || !dec || !conv || !resamp || !vol || !sink) {
     if (pipeline) gst_object_unref(pipeline);
+    if (eq) gst_object_unref(eq);
+    if (punch) gst_object_unref(punch);
+    if (limiter) gst_object_unref(limiter);
+    if (fxCaps) gst_object_unref(fxCaps);
     return false;
   }
 
-  traceStream(QStringLiteral("aac pipeline asc=%1B rate=%2 channels=%3")
+  // The float cap is not cosmetic. An S16 equalizer would clip the +8 dB shelf
+  // before the preamp/limiter can catch it; F32 keeps that headroom intact.
+  const bool useFx = eq && punch && limiter && fxCaps;
+  if (!useFx) {
+    if (eq) gst_object_unref(eq);
+    if (punch) gst_object_unref(punch);
+    if (limiter) gst_object_unref(limiter);
+    if (fxCaps) gst_object_unref(fxCaps);
+    eq = nullptr;
+    punch = nullptr;
+    limiter = nullptr;
+    fxCaps = nullptr;
+  } else {
+    GstCaps* floatCaps =
+        gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING, "F32LE", nullptr);
+    g_object_set(fxCaps, "caps", floatCaps, nullptr);
+    gst_caps_unref(floatCaps);
+  }
+
+  traceStream(QStringLiteral("aac pipeline asc=%1B rate=%2 channels=%3 fx=%4")
                   .arg(audioSpecificConfig.size())
                   .arg(sampleRate)
-                  .arg(channels));
+                  .arg(channels)
+                  .arg(useFx ? "on" : "off"));
 
   GstCaps* caps = gst_caps_new_simple(
       "audio/mpeg", "mpegversion", G_TYPE_INT, 4, "stream-format", G_TYPE_STRING, "raw",
@@ -1006,10 +2057,28 @@ bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConf
                guint64(2 * 1024 * 1024), nullptr);
   gst_caps_unref(caps);
 
-  g_object_set(vol, "volume", volume_, nullptr);
+  applySoundFx(eq, punch, limiter, vol, bassBoost_.load(std::memory_order_relaxed),
+               punchEnabled_.load(std::memory_order_relaxed), volume_.load(std::memory_order_relaxed));
 
   gst_bin_add_many(GST_BIN(pipeline), appsrc, parse, dec, conv, resamp, vol, sink, nullptr);
-  if (!gst_element_link_many(appsrc, parse, dec, conv, resamp, vol, sink, nullptr)) {
+  if (useFx) {
+    gst_bin_add(GST_BIN(pipeline), fxCaps);
+    gst_bin_add(GST_BIN(pipeline), eq);
+    gst_bin_add(GST_BIN(pipeline), punch);
+    gst_bin_add(GST_BIN(pipeline), limiter);
+  }
+  std::vector<GstElement*> chain = {appsrc, parse, dec, conv, resamp};
+  if (useFx) {
+    chain.push_back(fxCaps);
+    chain.push_back(eq);
+  }
+  chain.push_back(vol);
+  if (useFx) {
+    chain.push_back(punch);
+    chain.push_back(limiter);
+  }
+  chain.push_back(sink);
+  if (!linkChain(chain)) {
     gst_object_unref(pipeline);
     return false;
   }
@@ -1030,6 +2099,9 @@ bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConf
     gst_->pipeline = pipeline;
     gst_->appsrc = appsrc;
     gst_->volume = vol;
+    gst_->equalizer = useFx ? eq : nullptr;
+    gst_->punch = useFx ? punch : nullptr;
+    gst_->limiter = useFx ? limiter : nullptr;
     gst_->isUriMode = false;
   }
   // Never hold the mutex across a state change: the UI polls the pipeline every
@@ -1038,27 +2110,79 @@ bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConf
   traceStream(QStringLiteral("pipeline sink=%1 state=%2")
                   .arg(QString::fromLatin1(GST_ELEMENT_NAME(sink)))
                   .arg(static_cast<int>(stateRet)));
+  if (stateRet == GST_STATE_CHANGE_FAILURE) {
+    // A sink that cannot open must be an error, not a silent "Playing".
+    teardownPipeline();
+    return false;
+  }
   return true;
 }
 
 bool AudioPlayer::setupUriPipeline(const QString& uri) {
+  ensureGstInit();
   GstElement* pipeline = gst_pipeline_new("orchard-preview");
   GstElement* src = gst_element_factory_make("uridecodebin", "src");
   GstElement* conv = gst_element_factory_make("audioconvert", "conv");
   GstElement* resamp = gst_element_factory_make("audioresample", "resamp");
+  GstElement* eq = gst_element_factory_make("equalizer-10bands", "eq");
+  GstElement* punch = gst_element_factory_make("audiodynamic", "punch");
+  GstElement* limiter = gst_element_factory_make("rglimiter", "limiter");
+  GstElement* fxCaps = gst_element_factory_make("capsfilter", "fx-caps");
   GstElement* vol = gst_element_factory_make("volume", "vol");
   GstElement* sink = createPreferredAudioSink();
 
   if (!pipeline || !src || !conv || !resamp || !vol || !sink) {
     if (pipeline) gst_object_unref(pipeline);
+    if (eq) gst_object_unref(eq);
+    if (punch) gst_object_unref(punch);
+    if (limiter) gst_object_unref(limiter);
+    if (fxCaps) gst_object_unref(fxCaps);
     return false;
   }
 
+  const bool useFx = eq && punch && limiter && fxCaps;
+  if (!useFx) {
+    if (eq) gst_object_unref(eq);
+    if (punch) gst_object_unref(punch);
+    if (limiter) gst_object_unref(limiter);
+    if (fxCaps) gst_object_unref(fxCaps);
+    eq = nullptr;
+    punch = nullptr;
+    limiter = nullptr;
+    fxCaps = nullptr;
+  } else {
+    GstCaps* floatCaps =
+        gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING, "F32LE", nullptr);
+    g_object_set(fxCaps, "caps", floatCaps, nullptr);
+    gst_caps_unref(floatCaps);
+  }
+
   g_object_set(src, "uri", uri.toUtf8().constData(), nullptr);
-  g_object_set(vol, "volume", volume_, nullptr);
+  applySoundFx(eq, punch, limiter, vol, bassBoost_.load(std::memory_order_relaxed),
+               punchEnabled_.load(std::memory_order_relaxed), volume_.load(std::memory_order_relaxed));
 
   gst_bin_add_many(GST_BIN(pipeline), src, conv, resamp, vol, sink, nullptr);
-  gst_element_link_many(conv, resamp, vol, sink, nullptr);
+  if (useFx) {
+    gst_bin_add(GST_BIN(pipeline), fxCaps);
+    gst_bin_add(GST_BIN(pipeline), eq);
+    gst_bin_add(GST_BIN(pipeline), punch);
+    gst_bin_add(GST_BIN(pipeline), limiter);
+  }
+  std::vector<GstElement*> chain = {conv, resamp};
+  if (useFx) {
+    chain.push_back(fxCaps);
+    chain.push_back(eq);
+  }
+  chain.push_back(vol);
+  if (useFx) {
+    chain.push_back(punch);
+    chain.push_back(limiter);
+  }
+  chain.push_back(sink);
+  if (!linkChain(chain)) {
+    gst_object_unref(pipeline);
+    return false;
+  }
 
   g_signal_connect(src, "pad-added",
                    G_CALLBACK(+[](GstElement*, GstPad* newPad, gpointer data) {
@@ -1076,12 +2200,19 @@ bool AudioPlayer::setupUriPipeline(const QString& uri) {
     gst_->pipeline = pipeline;
     gst_->appsrc = nullptr;
     gst_->volume = vol;
+    gst_->equalizer = useFx ? eq : nullptr;
+    gst_->punch = useFx ? punch : nullptr;
+    gst_->limiter = useFx ? limiter : nullptr;
     gst_->isUriMode = true;
   }
   const GstStateChangeReturn stateRet = gst_element_set_state(pipeline, GST_STATE_PLAYING);
   traceStream(QStringLiteral("preview sink=%1 state=%2")
                   .arg(QString::fromLatin1(GST_ELEMENT_NAME(sink)))
                   .arg(static_cast<int>(stateRet)));
+  if (stateRet == GST_STATE_CHANGE_FAILURE) {
+    teardownPipeline();
+    return false;
+  }
   return true;
 }
 
@@ -1093,6 +2224,9 @@ void AudioPlayer::teardownPipeline() {
     gst_->pipeline = nullptr;
     gst_->appsrc = nullptr;
     gst_->volume = nullptr;
+    gst_->equalizer = nullptr;
+    gst_->punch = nullptr;
+    gst_->limiter = nullptr;
   }
   if (!pipeline) return;
   decodeProbeAttached_.store(false, std::memory_order_relaxed);
@@ -1111,46 +2245,51 @@ void AudioPlayer::teardownPipeline() {
 }
 
 void AudioPlayer::pause() {
-  GstElement* pipeline = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(gstMutex_);
-    if (gst_->pipeline && state_ == PlaybackState::Playing) {
-      pipeline = GST_ELEMENT(gst_object_ref(gst_->pipeline));
+  if (state_.load(std::memory_order_relaxed) != PlaybackState::Playing) return;
+  // The state change runs on the lifecycle thread: a sink that is slow to
+  // pause must not freeze the button.
+  postLifecycle([this] {
+    GstElement* pipeline = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(gstMutex_);
+      if (gst_->pipeline) pipeline = GST_ELEMENT(gst_object_ref(gst_->pipeline));
     }
-  }
-  if (!pipeline) return;
-  // State changes stay outside the mutex: the UI must never wait for a sink.
-  gst_element_set_state(pipeline, GST_STATE_PAUSED);
-  gst_object_unref(pipeline);
+    if (!pipeline) return;
+    gst_element_set_state(pipeline, GST_STATE_PAUSED);
+    gst_object_unref(pipeline);
+  });
   setState(PlaybackState::Paused);
 }
 
 void AudioPlayer::resume() {
-  GstElement* pipeline = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(gstMutex_);
-    if (gst_->pipeline && state_ == PlaybackState::Paused) {
-      pipeline = GST_ELEMENT(gst_object_ref(gst_->pipeline));
+  if (state_.load(std::memory_order_relaxed) != PlaybackState::Paused) return;
+  postLifecycle([this] {
+    GstElement* pipeline = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(gstMutex_);
+      if (gst_->pipeline) pipeline = GST_ELEMENT(gst_object_ref(gst_->pipeline));
     }
-  }
-  if (!pipeline) return;
-  gst_element_set_state(pipeline, GST_STATE_PLAYING);
-  gst_object_unref(pipeline);
+    if (!pipeline) return;
+    gst_element_set_state(pipeline, GST_STATE_PLAYING);
+    gst_object_unref(pipeline);
+  });
   setState(PlaybackState::Playing);
 }
 
 void AudioPlayer::togglePlayPause() {
-  if (state_ == PlaybackState::Playing) {
+  if (state_.load(std::memory_order_relaxed) == PlaybackState::Playing) {
     pause();
-  } else if (state_ == PlaybackState::Paused) {
+  } else if (state_.load(std::memory_order_relaxed) == PlaybackState::Paused) {
     resume();
   }
 }
 
 void AudioPlayer::stop() {
   cancelWorker();
-  teardownPipeline();
+  postLifecycle([this] { teardownPipeline(); });
   seekBaseMs_.store(0, std::memory_order_relaxed);
+  seekPending_.store(false, std::memory_order_relaxed);
+  lastPositionMs_.store(0, std::memory_order_relaxed);
   emit positionChanged(0);
   setState(PlaybackState::Stopped);
 }
@@ -1163,19 +2302,25 @@ void AudioPlayer::seekMs(qint64 positionMs) {
   }
 
   if (!session) {
-    GstElement* pipeline = nullptr;
-    {
-      std::lock_guard<std::mutex> lock(gstMutex_);
-      if (gst_->pipeline && gst_->isUriMode) {
-        pipeline = GST_ELEMENT(gst_object_ref(gst_->pipeline));
+    seekPending_.store(false, std::memory_order_relaxed);
+    lastPositionMs_.store(positionMs, std::memory_order_relaxed);
+    // A seek on a live sink can block while it flushes; run it on the
+    // lifecycle thread so the timeline stays fluid.
+    postLifecycle([this, positionMs] {
+      GstElement* pipeline = nullptr;
+      {
+        std::lock_guard<std::mutex> lock(gstMutex_);
+        if (gst_->pipeline && gst_->isUriMode) {
+          pipeline = GST_ELEMENT(gst_object_ref(gst_->pipeline));
+        }
       }
-    }
-    if (pipeline) {
+      if (!pipeline) return;
       gst_element_seek_simple(pipeline, GST_FORMAT_TIME,
-                              static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT),
+                              static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH |
+                                                        GST_SEEK_FLAG_KEY_UNIT),
                               positionMs * GST_MSECOND);
       gst_object_unref(pipeline);
-    }
+    });
     return;
   }
 
@@ -1188,37 +2333,99 @@ void AudioPlayer::seekMs(qint64 positionMs) {
   }
 
   const qint64 clampedMs = static_cast<qint64>(session->segmentStartSec[targetSeg] * 1000.0);
-  seekBaseMs_.store(clampedMs, std::memory_order_relaxed);
+  // Keep the requested position visible while the old audio is still playing,
+  // but do not use the playlist estimate as the clock base: the first decoded
+  // frame's PTS may be several seconds away from it. The worker rebases when
+  // the target segment is ready.
+  seekPending_.store(true, std::memory_order_relaxed);
+  lastPositionMs_.store(positionMs, std::memory_order_relaxed);
 
-  {
-    GstElement* appsrc = nullptr;
-    {
-      std::lock_guard<std::mutex> lock(gstMutex_);
-      if (gst_->appsrc) appsrc = GST_ELEMENT(gst_object_ref(gst_->appsrc));
-    }
-    if (appsrc) {
-      gst_element_send_event(appsrc, gst_event_new_flush_start());
-      gst_element_send_event(appsrc, gst_event_new_flush_stop(TRUE));
-      gst_object_unref(appsrc);
-    }
-  }
+  // The flush is sent by the worker before its first buffer: a flush queued
+  // from here could run after the first new buffer and cut it away.
 
   const uint64_t seekPtsNs = static_cast<uint64_t>(clampedMs) * 1000000ULL;
-  emit positionChanged(clampedMs);
+  emit positionChanged(positionMs);
+  traceStream(QStringLiteral("seek request ms=%1 seg=%2 clamped=%3").arg(positionMs).arg(targetSeg).arg(clampedMs));
   startWorker([this, session, targetSeg, seekPtsNs](uint64_t gen, const std::atomic<bool>& cancel) {
     pushFramesForSegmentRange(session, targetSeg, seekPtsNs, gen, cancel);
   });
 }
 
-void AudioPlayer::setVolume(double volume01) {
-  volume_ = std::clamp(volume01, 0.0, 1.0);
-  std::lock_guard<std::mutex> lock(gstMutex_);
-  if (gst_->volume) {
-    g_object_set(gst_->volume, "volume", volume_, nullptr);
-  }
+QString AudioPlayer::qualityLabel() const {
+  std::lock_guard<std::mutex> lock(labelMutex_);
+  return qualityLabel_;
 }
 
-qint64 AudioPlayer::positionMs() const {
+void AudioPlayer::setQualityLabel(const QString& label) {
+  {
+    std::lock_guard<std::mutex> lock(labelMutex_);
+    qualityLabel_ = label;
+  }
+  emit qualityChanged(label);
+}
+
+void AudioPlayer::setVolume(double volume01) {
+  volume_.store(std::clamp(volume01, 0.0, 1.0), std::memory_order_relaxed);
+  postLifecycle([this] {
+    GstElement* volume = nullptr;
+    bool hasEq = false;
+    bool hasPunch = false;
+    {
+      std::lock_guard<std::mutex> lock(gstMutex_);
+      if (gst_->volume) volume = GST_ELEMENT(gst_object_ref(gst_->volume));
+      hasEq = gst_->equalizer != nullptr;
+      hasPunch = gst_->punch != nullptr;
+    }
+    if (!volume) return;
+    // Keep the Sound-FX headroom/make-up even while the user moves the slider.
+    const double effective =
+        soundFxVolume(volume_.load(std::memory_order_relaxed),
+                      hasEq ? bassBoost_.load(std::memory_order_relaxed) : 0.0,
+                      hasPunch && punchEnabled_.load(std::memory_order_relaxed));
+    g_object_set(volume, "volume", effective, nullptr);
+    gst_object_unref(volume);
+  });
+}
+
+void AudioPlayer::setBassBoost(double amount01) {
+  bassBoost_.store(std::clamp(amount01, 0.0, 1.0), std::memory_order_relaxed);
+  applySoundFxToPipeline();
+}
+
+void AudioPlayer::setPunchEnabled(bool enabled) {
+  punchEnabled_.store(enabled, std::memory_order_relaxed);
+  applySoundFxToPipeline();
+}
+
+void AudioPlayer::applySoundFxToPipeline() {
+  if (soundFxJobQueued_.exchange(true, std::memory_order_relaxed)) return;
+  postLifecycle([this] {
+    // Clear before reading the atomics: a value that changes during this job
+    // then queues the next one instead of being lost.
+    soundFxJobQueued_.store(false, std::memory_order_relaxed);
+    GstElement* eq = nullptr;
+    GstElement* punch = nullptr;
+    GstElement* limiter = nullptr;
+    GstElement* volume = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(gstMutex_);
+      if (gst_->equalizer) eq = GST_ELEMENT(gst_object_ref(gst_->equalizer));
+      if (gst_->punch) punch = GST_ELEMENT(gst_object_ref(gst_->punch));
+      if (gst_->limiter) limiter = GST_ELEMENT(gst_object_ref(gst_->limiter));
+      if (gst_->volume) volume = GST_ELEMENT(gst_object_ref(gst_->volume));
+    }
+    if (!eq && !punch && !limiter && !volume) return;
+    applySoundFx(eq, punch, limiter, volume, bassBoost_.load(std::memory_order_relaxed),
+                 punchEnabled_.load(std::memory_order_relaxed),
+                 volume_.load(std::memory_order_relaxed));
+    if (eq) gst_object_unref(eq);
+    if (punch) gst_object_unref(punch);
+    if (limiter) gst_object_unref(limiter);
+    if (volume) gst_object_unref(volume);
+  });
+}
+
+qint64 AudioPlayer::queryPositionMs() const {
   GstElement* pipeline = nullptr;
   {
     std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(gstMutex_));
@@ -1226,7 +2433,7 @@ qint64 AudioPlayer::positionMs() const {
     pipeline = GST_ELEMENT(gst_object_ref(gst_->pipeline));
   }
   // Query outside the lock: a sink that is slow to answer must not stall the
-  // worker or the UI timer behind the mutex.
+  // lifecycle poll behind the mutex.
   gint64 pos = 0;
   qint64 result = seekBaseMs_.load(std::memory_order_relaxed);
   if (gst_element_query_position(pipeline, GST_FORMAT_TIME, &pos) && pos >= 0) {
@@ -1237,61 +2444,92 @@ qint64 AudioPlayer::positionMs() const {
 }
 
 void AudioPlayer::fallBackFromDecoder(const QString& reason) {
-  const QString preview = fallbackPreviewUrl_;
+  QString preview;
+  {
+    std::lock_guard<std::mutex> lock(sessionMutex_);
+    preview = fallbackPreviewUrl_;
+  }
   stopWithError(reason);
   if (preview.isEmpty()) return;
-  qualityLabel_ = QStringLiteral("Preview");
-  emit qualityChanged(qualityLabel_);
-  // No cancelWorker() here: it joins the worker on the UI thread and would
-  // freeze the window until a cancelled request returns. The generation bump in
-  // stopWithError already makes the worker's late results harmless.
+  setQualityLabel(QStringLiteral("Preview"));
+  // stopWithError() already invalidates the worker; no extra join is needed.
   startPreview(preview);
 }
 
 void AudioPlayer::stopWithError(const QString& reason) {
-  // Called on the UI thread. The worker is cancelled without joining (a request
-  // may still be in flight); the generation bump makes its late results
-  // harmless. The synchronous teardown stops queued audio before the state and
-  // message change, so the speaker cannot keep playing while the UI says stopped.
-  generation_.fetch_add(1, std::memory_order_relaxed);
-  cancelFlag_.store(true, std::memory_order_relaxed);
-  teardownPipeline();
+  // Called from the UI thread or from the lifecycle thread. The teardown is
+  // queued (and runs in place on the lifecycle thread) so a wedged sink cannot
+  // freeze the window; the state and message change right away.
+  cancelWorker();
+  postLifecycle([this] { teardownPipeline(); });
   setState(PlaybackState::Stopped);
   emit errorOccurred(reason);
 }
 
-void AudioPlayer::pollBusAndPosition() {
+void AudioPlayer::pollOnce() {
+  if (!polling_.load(std::memory_order_relaxed)) return;
+  // A poll can start just before a click replaces the track; every state change
+  // below must belong to the generation whose pipeline produced it, or an old
+  // EOS/error would stop the new track.
+  const uint64_t gen = generation_.load(std::memory_order_relaxed);
+  const auto stale = [this, gen] {
+    return gen != generation_.load(std::memory_order_relaxed);
+  };
+
   GstElement* busOwner = nullptr;
   bool uriMode = false;
   {
     std::lock_guard<std::mutex> lock(gstMutex_);
-    if (!gst_->pipeline) return;
+    if (!gst_->pipeline || stale()) return;
     busOwner = GST_ELEMENT(gst_object_ref(gst_->pipeline));
     uriMode = gst_->isUriMode;
   }
 
-  if (uriMode && durationMs_ <= 0) {
+  if (uriMode && durationMs_.load(std::memory_order_relaxed) <= 0) {
     gint64 dur = 0;
-    if (gst_element_query_duration(busOwner, GST_FORMAT_TIME, &dur) && dur > 0) {
-      durationMs_ = dur / GST_MSECOND;
-      emit durationChanged(durationMs_);
+    if (gst_element_query_duration(busOwner, GST_FORMAT_TIME, &dur) && dur > 0 &&
+        !stale()) {
+      runIfCurrent(gen, [this, dur] {
+        durationMs_.store(dur / GST_MSECOND, std::memory_order_relaxed);
+        emit durationChanged(durationMs_.load(std::memory_order_relaxed));
+      });
     }
   }
+  if (stale()) {
+    gst_object_unref(busOwner);
+    return;
+  }
 
-  if (state_ == PlaybackState::Playing) {
-    const qint64 pos = positionMs();
-    emit positionChanged(pos);
+  if (state_.load(std::memory_order_relaxed) == PlaybackState::Playing) {
+    const qint64 pos = queryPositionMs();
+    if (stale()) {
+      gst_object_unref(busOwner);
+      return;
+    }
+    // During a deferred seek the old pipeline still supplies this POSITION.
+    // It must not overwrite the target the user just selected; the producer
+    // rebases once the new target segment is ready.
+    if (!seekPending_.load(std::memory_order_relaxed)) {
+      runIfCurrent(gen, [this, pos] {
+        lastPositionMs_.store(pos, std::memory_order_relaxed);
+        emit positionChanged(pos);
+      });
+    }
 
     // Pushed AAC is not proof of audible audio: a decoder that rejects every
     // frame leaves the sink running on its clock (progress moves) while the
     // speaker stays silent. Catch both "nothing decoded" and "only silence".
-    if (!uriMode && !decodeFallbackDone_ &&
+    if (!uriMode && !decodeFallbackDone_.load(std::memory_order_relaxed) &&
         decodeProbeAttached_.load(std::memory_order_relaxed) &&
         buffersPushed_.load(std::memory_order_relaxed) > 0) {
       const auto now = std::chrono::steady_clock::now();
-      if (decodeSince_ == std::chrono::steady_clock::time_point{}) decodeSince_ = now;
-      const auto waitedMs =
-          std::chrono::duration_cast<std::chrono::milliseconds>(now - decodeSince_).count();
+      if (decodeSince_.load(std::memory_order_relaxed) ==
+          std::chrono::steady_clock::time_point{}) {
+        decodeSince_.store(now, std::memory_order_relaxed);
+      }
+      const auto waitedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                now - decodeSince_.load(std::memory_order_relaxed))
+                                .count();
       const uint64_t decoded = decodeStats_.buffers.load(std::memory_order_relaxed);
       const uint64_t inspectedNs = decodeStats_.inspectedNs.load(std::memory_order_relaxed);
       const uint64_t silentNs = decodeStats_.silentNs.load(std::memory_order_relaxed);
@@ -1304,9 +2542,14 @@ void AudioPlayer::pollBusAndPosition() {
             "Der Decoder liefert nur Stille (AAC/Entschlüsselung) – Vorschau läuft.");
       }
       if (!reason.isEmpty()) {
-        decodeFallbackDone_ = true;
+        decodeFallbackDone_.store(true, std::memory_order_relaxed);
         gst_object_unref(busOwner);
-        fallBackFromDecoder(reason);
+        // Queue the fallback on the GUI thread; it tears down and starts a
+        // preview, which must not run while holding the generation lock.
+        QMetaObject::invokeMethod(this, [this, gen, reason] {
+          if (gen != generation_.load(std::memory_order_relaxed)) return;
+          fallBackFromDecoder(reason);
+        }, Qt::QueuedConnection);
         return;
       }
     }
@@ -1316,22 +2559,27 @@ void AudioPlayer::pollBusAndPosition() {
     {
       const auto now = std::chrono::steady_clock::now();
       const bool evidence =
-          uriMode ? durationMs_ > 0 : buffersPushed_.load(std::memory_order_relaxed) > 0;
+          uriMode ? durationMs_.load(std::memory_order_relaxed) > 0
+                  : buffersPushed_.load(std::memory_order_relaxed) > 0;
       if (!evidence) {
-        watchdogPosMs_ = -1;
-        watchdogSince_ = now;
-        watchdogReported_ = false;
-      } else if (pos != watchdogPosMs_) {
-        watchdogPosMs_ = pos;
-        watchdogSince_ = now;
-        watchdogReported_ = false;
-      } else if (!watchdogReported_ &&
-                 std::chrono::duration_cast<std::chrono::milliseconds>(now - watchdogSince_)
+        watchdogPosMs_.store(-1, std::memory_order_relaxed);
+        watchdogSince_.store(now, std::memory_order_relaxed);
+        watchdogReported_.store(false, std::memory_order_relaxed);
+      } else if (pos != watchdogPosMs_.load(std::memory_order_relaxed)) {
+        watchdogPosMs_.store(pos, std::memory_order_relaxed);
+        watchdogSince_.store(now, std::memory_order_relaxed);
+        watchdogReported_.store(false, std::memory_order_relaxed);
+      } else if (!watchdogReported_.load(std::memory_order_relaxed) &&
+                 std::chrono::duration_cast<std::chrono::milliseconds>(
+                     now - watchdogSince_.load(std::memory_order_relaxed))
                          .count() > 8000) {
-        watchdogReported_ = true;
+        watchdogReported_.store(true, std::memory_order_relaxed);
         gst_object_unref(busOwner);
-        stopWithError(QStringLiteral(
-            "Audioausgabe liefert keinen Ton (GStreamer/PipeWire) – bitte Ausgabegerät prüfen."));
+        QMetaObject::invokeMethod(this, [this, gen] {
+          if (gen != generation_.load(std::memory_order_relaxed)) return;
+          stopWithError(QStringLiteral(
+              "Audioausgabe liefert keinen Ton (GStreamer/PipeWire) – bitte Ausgabegerät prüfen."));
+        }, Qt::QueuedConnection);
         return;
       }
     }
@@ -1339,13 +2587,21 @@ void AudioPlayer::pollBusAndPosition() {
 
   GstBus* bus = gst_element_get_bus(busOwner);
   while (GstMessage* msg = gst_bus_pop(bus)) {
+    if (stale()) {
+      gst_message_unref(msg);
+      gst_object_unref(bus);
+      gst_object_unref(busOwner);
+      return;
+    }
     const GstMessageType type = GST_MESSAGE_TYPE(msg);
     if (type == GST_MESSAGE_EOS) {
       gst_message_unref(msg);
       gst_object_unref(bus);
       gst_object_unref(busOwner);
-      setState(PlaybackState::Stopped);
-      emit trackFinished();
+      runIfCurrent(gen, [this] {
+        setState(PlaybackState::Stopped);
+        emit trackFinished();
+      });
       return;
     }
     if (type == GST_MESSAGE_WARNING) {
@@ -1366,8 +2622,10 @@ void AudioPlayer::pollBusAndPosition() {
       gst_message_unref(msg);
       gst_object_unref(bus);
       gst_object_unref(busOwner);
-      setState(PlaybackState::Stopped);
-      emit errorOccurred(msgStr);
+      runIfCurrent(gen, [this, msgStr] {
+        setState(PlaybackState::Stopped);
+        emit errorOccurred(msgStr);
+      });
       return;
     }
     gst_message_unref(msg);
@@ -1375,6 +2633,60 @@ void AudioPlayer::pollBusAndPosition() {
 
   gst_object_unref(bus);
   gst_object_unref(busOwner);
+}
+
+void AudioPlayer::startLifecycle() {
+  lifecycle_ = std::thread([this] {
+    lifecycleId_.store(std::this_thread::get_id(), std::memory_order_relaxed);
+    for (;;) {
+      std::function<void()> job;
+      {
+        std::unique_lock<std::mutex> lock(lifecycleMutex_);
+        lifecycleCv_.wait_for(lock, std::chrono::milliseconds(120), [this] {
+          return lifecycleStop_ || !lifecycleJobs_.empty();
+        });
+        if (lifecycleStop_ && lifecycleJobs_.empty()) break;
+        if (!lifecycleJobs_.empty()) {
+          job = std::move(lifecycleJobs_.front());
+          lifecycleJobs_.pop_front();
+        }
+      }
+      if (job) {
+        job();
+        continue;
+      }
+      if (polling_.load(std::memory_order_relaxed)) pollOnce();
+    }
+    {
+      std::lock_guard<std::mutex> lock(lifecycleDoneMutex_);
+      lifecycleDone_ = true;
+    }
+    lifecycleDoneCv_.notify_all();
+  });
+}
+
+bool AudioPlayer::onLifecycleThread() const {
+  return std::this_thread::get_id() ==
+         lifecycleId_.load(std::memory_order_relaxed);
+}
+
+void AudioPlayer::postLifecycle(std::function<void()> job) {
+  {
+    std::lock_guard<std::mutex> lock(lifecycleMutex_);
+    if (lifecycleStop_) return;
+  }
+  // Re-entrant: a job posted from the lifecycle thread (a fallback or a stop
+  // that runs inside the poll) must not queue behind itself.
+  if (onLifecycleThread()) {
+    job();
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(lifecycleMutex_);
+    if (lifecycleStop_) return;
+    lifecycleJobs_.push_back(std::move(job));
+  }
+  lifecycleCv_.notify_one();
 }
 
 }  // namespace orchard

@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
+#include <QUrl>
 #include <QPointer>
 #include <QUrl>
 
@@ -111,6 +112,7 @@ CollectionItem parseCollection(const QJsonObject& obj, int artSize = 480) {
 
   const QJsonObject art = attr.value(QStringLiteral("artwork")).toObject();
   c.artworkUrl = formatArtwork(art, artSize);
+  c.artworkSmallUrl = formatArtwork(art, 320);
   c.bgColorHex = formatBgColor(art);
 
   const QJsonArray tracksArr = obj.value(QStringLiteral("relationships"))
@@ -141,11 +143,43 @@ StationItem parseStation(const QJsonObject& obj) {
   s.isLive = attr.value(QStringLiteral("isLive")).toBool();
   const QJsonObject art = attr.value(QStringLiteral("artwork")).toObject();
   s.artworkUrl = formatArtwork(art, 480);
+  s.artworkSmallUrl = formatArtwork(art, 320);
   s.bgColorHex = formatBgColor(art);
   return s;
 }
 
 }  // namespace
+
+QVector<GenreItem> AppleMusicClient::parseGenres(const QByteArray& body) {
+  QVector<GenreItem> out;
+  const QJsonArray data =
+      QJsonDocument::fromJson(body).object().value(QStringLiteral("data")).toArray();
+  for (const auto& v : data) {
+    const QJsonObject obj = v.toObject();
+    if (obj.value(QStringLiteral("type")).toString() != QStringLiteral("genres")) continue;
+    GenreItem genre;
+    genre.id = obj.value(QStringLiteral("id")).toString();
+    genre.name = obj.value(QStringLiteral("attributes"))
+                     .toObject()
+                     .value(QStringLiteral("name"))
+                     .toString();
+    // "Music" is the root node, not a category a user can browse.
+    if (genre.id.isEmpty() || genre.name.isEmpty() ||
+        genre.name.compare(QStringLiteral("Music"), Qt::CaseInsensitive) == 0 ||
+        genre.name.compare(QStringLiteral("Musik"), Qt::CaseInsensitive) == 0) {
+      continue;
+    }
+    bool duplicate = false;
+    for (const auto& existing : out) {
+      if (existing.id == genre.id) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (!duplicate) out.push_back(std::move(genre));
+  }
+  return out;
+}
 
 QVector<StationItem> AppleMusicClient::parseStations(const QByteArray& body) {
   QVector<StationItem> out;
@@ -277,41 +311,49 @@ void AppleMusicClient::fetchStorefront() {
            });
 }
 
-void AppleMusicClient::fetchDiscoverCharts() {
+void AppleMusicClient::fetchDiscoverCategories() {
   const QString sf = tokens_->storefront();
-  const QString path = QStringLiteral("/v1/catalog/%1/charts?types=albums,playlists,songs&limit=20").arg(sf);
-  asyncGet(path, QStringLiteral("charts:") + sf, [this](const QByteArray& body, long status) {
+  // Genres are stable and small, so a cached response makes Discover instant.
+  asyncGet(QStringLiteral("/v1/catalog/%1/genres").arg(sf),
+           QStringLiteral("genres:") + sf,
+           [this](const QByteArray& body, long status) {
+             if (status < 200 || status >= 300) {
+               emit discoverCategoriesFailed();
+               return;
+             }
+             emit discoverCategoriesLoaded(AppleMusicClient::parseGenres(body));
+           });
+}
+
+void AppleMusicClient::fetchCategoryPlaylists(const QString& categoryId,
+                                              const QString& categoryName) {
+  if (categoryId.isEmpty() || categoryName.isEmpty()) {
+    emit categoryPlaylistsFailed(categoryId);
+    return;
+  }
+  const QString sf = tokens_->storefront();
+  const QString term = QString::fromLatin1(QUrl::toPercentEncoding(categoryName));
+  const QString path = QStringLiteral("/v1/catalog/%1/search?term=%2&types=playlists&limit=25")
+                           .arg(sf, term);
+  // Category pages are revisited often. A cached body paints the grid at
+  // once while the fresh response updates it in the background.
+  const QString cacheKey = QStringLiteral("catplay:%1:%2").arg(sf, categoryId);
+  asyncGet(path, cacheKey, [this, categoryId](const QByteArray& body, long status) {
     if (status < 200 || status >= 300) {
-      if (status > 0) emit requestFailed(QStringLiteral("Charts konnten nicht geladen werden (%1)").arg(status));
+      emit categoryPlaylistsFailed(categoryId);
       return;
     }
     const QJsonObject results =
         QJsonDocument::fromJson(body).object().value(QStringLiteral("results")).toObject();
-
-    QVector<CollectionItem> albums;
-    const QJsonArray albCharts = results.value(QStringLiteral("albums")).toArray();
-    if (!albCharts.isEmpty()) {
-      for (const auto& v : albCharts.at(0).toObject().value(QStringLiteral("data")).toArray()) {
-        albums.push_back(parseCollection(v.toObject()));
-      }
-    }
-
+    const QJsonArray data = results.value(QStringLiteral("playlists"))
+                                .toObject()
+                                .value(QStringLiteral("data"))
+                                .toArray();
     QVector<CollectionItem> playlists;
-    const QJsonArray plCharts = results.value(QStringLiteral("playlists")).toArray();
-    if (!plCharts.isEmpty()) {
-      for (const auto& v : plCharts.at(0).toObject().value(QStringLiteral("data")).toArray()) {
-        playlists.push_back(parseCollection(v.toObject()));
-      }
+    for (const auto& v : data) {
+      playlists.push_back(parseCollection(v.toObject()));
     }
-
-    QVector<TrackItem> topTracks;
-    const QJsonArray songCharts = results.value(QStringLiteral("songs")).toArray();
-    if (!songCharts.isEmpty()) {
-      for (const auto& v : songCharts.at(0).toObject().value(QStringLiteral("data")).toArray()) {
-        topTracks.push_back(parseTrack(v.toObject()));
-      }
-    }
-    emit discoverChartsLoaded(albums, playlists, topTracks);
+    emit categoryPlaylistsLoaded(categoryId, playlists);
   });
 }
 
@@ -320,7 +362,10 @@ void AppleMusicClient::fetchLibraryRecentlyAdded() {
   asyncGet(QStringLiteral("/v1/me/library/recently-added?limit=25"),
            QStringLiteral("lib:recent:") + accountCacheScope(tokens_),
            [this](const QByteArray& body, long status) {
-             if (status < 200 || status >= 300) return;
+             if (status < 200 || status >= 300) {
+               emit libraryRequestFailed(QStringLiteral("recent"));
+               return;
+             }
              QVector<CollectionItem> items;
              for (const auto& v :
                   QJsonDocument::fromJson(body).object().value(QStringLiteral("data")).toArray()) {
@@ -335,7 +380,10 @@ void AppleMusicClient::fetchLibraryAlbums() {
   asyncGet(QStringLiteral("/v1/me/library/albums?limit=100"),
            QStringLiteral("lib:albums:") + accountCacheScope(tokens_),
            [this](const QByteArray& body, long status) {
-             if (status < 200 || status >= 300) return;
+             if (status < 200 || status >= 300) {
+               emit libraryRequestFailed(QStringLiteral("albums"));
+               return;
+             }
              QVector<CollectionItem> albums;
              for (const auto& v :
                   QJsonDocument::fromJson(body).object().value(QStringLiteral("data")).toArray()) {
@@ -350,7 +398,10 @@ void AppleMusicClient::fetchLibrarySongs() {
   asyncGet(QStringLiteral("/v1/me/library/songs?limit=100"),
            QStringLiteral("lib:songs:") + accountCacheScope(tokens_),
            [this](const QByteArray& body, long status) {
-             if (status < 200 || status >= 300) return;
+             if (status < 200 || status >= 300) {
+               emit libraryRequestFailed(QStringLiteral("songs"));
+               return;
+             }
              QVector<TrackItem> songs;
              for (const auto& v :
                   QJsonDocument::fromJson(body).object().value(QStringLiteral("data")).toArray()) {
@@ -365,7 +416,10 @@ void AppleMusicClient::fetchLibraryPlaylists() {
   asyncGet(QStringLiteral("/v1/me/library/playlists?limit=100"),
            QStringLiteral("lib:playlists:") + accountCacheScope(tokens_),
            [this](const QByteArray& body, long status) {
-             if (status < 200 || status >= 300) return;
+             if (status < 200 || status >= 300) {
+               emit libraryRequestFailed(QStringLiteral("playlists"));
+               return;
+             }
              QVector<CollectionItem> playlists;
              for (const auto& v :
                   QJsonDocument::fromJson(body).object().value(QStringLiteral("data")).toArray()) {
@@ -438,7 +492,15 @@ void AppleMusicClient::fetchStations() {
   // own station. Emit once, after both answered, so the shelf never flickers.
   auto merged = std::make_shared<QVector<StationItem>>();
   auto pending = std::make_shared<int>(2);
-  auto merge = [this, merged, pending](QVector<StationItem> list, bool personal) {
+  auto successes = std::make_shared<int>(0);
+  auto failures = std::make_shared<int>(0);
+  auto merge = [this, merged, pending, successes,
+                failures](QVector<StationItem> list, bool personal, bool ok) {
+    if (ok) {
+      ++*successes;
+    } else {
+      ++*failures;
+    }
     for (auto& s : list) {
       // The personal call returns exactly the user's own endless station; the
       // shelf needs to know which tile it is so a finished mix can continue
@@ -453,7 +515,15 @@ void AppleMusicClient::fetchStations() {
       }
       if (!duplicate) merged->push_back(s);
     }
-    if (--*pending == 0) emit stationsLoaded(*merged);
+    if (--*pending == 0) {
+      // A failed source plus an empty answer from the other one is still a
+      // failed shelf, not a guaranteed empty account; show the retry instead.
+      if (*successes == 0 || (*failures > 0 && merged->isEmpty())) {
+        emit stationsLoadFailed();
+      } else {
+        emit stationsLoaded(*merged);
+      }
+    }
   };
 
   // Deliberately uncached: the mixes change with listening history, and a
@@ -462,16 +532,16 @@ void AppleMusicClient::fetchStations() {
   // Apple only attaches the contents relationship when it is asked for.
   asyncGet(QStringLiteral("/v1/me/recommendations?include[personal-recommendation]=contents"), {},
            [merge](const QByteArray& body, long status) {
-             merge(status >= 200 && status < 300 ? AppleMusicClient::parseStations(body)
-                                                 : QVector<StationItem>{},
-                   false);
+             const bool ok = status >= 200 && status < 300;
+             merge(ok ? AppleMusicClient::parseStations(body) : QVector<StationItem>{},
+                   false, ok);
            });
 
   asyncGet(QStringLiteral("/v1/catalog/%1/stations?filter[identity]=personal").arg(sf), {},
            [merge](const QByteArray& body, long status) {
-             merge(status >= 200 && status < 300 ? AppleMusicClient::parseStations(body)
-                                                 : QVector<StationItem>{},
-                   true);
+             const bool ok = status >= 200 && status < 300;
+             merge(ok ? AppleMusicClient::parseStations(body) : QVector<StationItem>{},
+                   true, ok);
            });
 }
 

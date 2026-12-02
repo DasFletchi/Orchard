@@ -13,9 +13,11 @@
         <file>theme/Theme.qml</file>
         <file>components/AlbumCard.qml</file>
         <file>components/AppScrollBar.qml</file>
+        <file>components/CategoryCard.qml</file>
         <file>components/CollectionShelf.qml</file>
         <file>components/CoverArt.qml</file>
         <file>components/FocusRing.qml</file>
+        <file>components/HoverWarm.qml</file>
         <file>components/IconButton.qml</file>
         <file>components/LyricsPanel.qml</file>
         <file>components/MiniPlayerWindow.qml</file>
@@ -23,6 +25,7 @@
         <file>components/QueuePanel.qml</file>
         <file>components/SettingsModal.qml</file>
         <file>components/Sidebar.qml</file>
+        <file>components/SignInBanner.qml</file>
         <file>components/SkeletonBlock.qml</file>
         <file>components/SkeletonTile.qml</file>
         <file>components/SlimSlider.qml</file>
@@ -31,6 +34,7 @@
         <file>components/PlayCircleButton.qml</file>
         <file>views/AlbumDetailView.qml</file>
         <file>views/CollectionGridView.qml</file>
+        <file>views/DiscoverView.qml</file>
         <file>views/EnjoyModeView.qml</file>
         <file>views/SearchView.qml</file>
         <file>views/SongsListView.qml</file>

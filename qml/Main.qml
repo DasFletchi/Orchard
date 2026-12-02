@@ -25,7 +25,7 @@ Window {
     readonly property bool isCompact: width >= 560 && width < 920
     readonly property bool isWide: width >= 920
 
-    property string currentPage: "library"   // "library" | "discover" | "songs" | "album" | "search"
+    property string currentPage: "library"   // "library" | "discover" | "songs" | "album" | "category" | "search"
     property var navHistory: []
     property string drawerTab: ""            // "" | "lyrics" | "queue"
     property bool enjoyMode: false
@@ -65,8 +65,7 @@ Window {
             }
             if (win.enjoyMode && !app.hasActiveTrack) win.enjoyMode = false
 
-            // A fresh sign-in must not wait for a chart reload to show "Für dich".
-            if (app.signedIn && app.stations.length === 0) app.loadStations()
+            if (app.signedIn && win.currentPage === "discover") app.loadDiscover()
         }
     }
 
@@ -76,14 +75,7 @@ Window {
     }
 
     function navigateTo(page) {
-        if (page === "discover") {
-            if (app.chartAlbums.length === 0) {
-                app.loadDiscover()
-            } else {
-                // Charts are cached, the personalized stations are not.
-                app.loadStations()
-            }
-        }
+        if (page === "discover") app.loadDiscover()
         if (page !== currentPage) {
             // Reassign instead of mutating: QML does not notify bindings for
             // Array.push/pop, which used to leave the back button disabled.
@@ -111,6 +103,12 @@ Window {
         if (!col || !col.id) return
         app.openCollection(col.id, !!col.isPlaylist, !!col.isLibrary)
         navigateTo("album")
+    }
+
+    function openCategory(category) {
+        if (!category || !category.id) return
+        app.openCategory(category)
+        navigateTo("category")
     }
 
     function toggleDrawer(tab) {
@@ -209,7 +207,11 @@ Window {
                     Layout.fillHeight: true
                     Layout.preferredWidth: win.isCompact ? 56 : 212
                     compactRail: win.isCompact
-                    activeNav: win.currentPage === "album" ? "library" : win.currentPage
+                    activeNav: win.currentPage === "album"
+                               ? (win.navHistory.length > 0
+                                  && win.navHistory[win.navHistory.length - 1] === "category"
+                                  ? "discover" : "library")
+                               : (win.currentPage === "category" ? "discover" : win.currentPage)
                     onNavSelected: (navId) => win.navigateTo(navId)
                     onPlaylistOpened: (col) => win.openCollectionItem(col)
                     onSettingsClicked: win.settingsOpen = true
@@ -333,7 +335,7 @@ Window {
                                 visible: !win.isTiny
                                 iconSize: 15
                                 iconPath: "M21 12a9 9 0 1 1-2.64-6.36 M21 3v6h-6"
-                                onClicked: app.refreshAll()
+                                onClicked: win.currentPage === "discover" ? app.loadDiscover() : app.refreshAll()
                             }
 
                             IconButton {
@@ -409,24 +411,11 @@ Window {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
 
-                        CollectionGridView {
+                        DiscoverView {
                             anchors.fill: parent
                             visible: win.currentPage === "discover"
-                            heading: "Entdecken & Charts"
-                            subheading: "Aktuelle Charts"
-                            collections: app.chartAlbums
-                            tracks: app.chartTracks
-                            stations: app.stations
-                            showAuthBanner: true
-                            emptyText: "Keine Charts verfügbar."
-                            loading: app.chartsLoading
-                            loadError: app.chartsError
-                            onRetryRequested: app.loadDiscover()
-                            onCollectionOpened: (c) => win.openCollectionItem(c)
-                            onCollectionPlayNow: (c) => win.openCollectionItem(c)
-                            onTrackPlayed: (l, i) => app.playTrackFromList(l, i)
                             onStationPlayed: (s) => app.playRecommendation(s)
-                            onLoginRequested: app.loginWithApple()
+                            onCategoryOpened: (c) => win.openCategory(c)
                         }
 
                         CollectionGridView {
@@ -435,7 +424,6 @@ Window {
                             heading: "Zuletzt hinzugefügt"
                             subheading: app.signedIn ? (app.libraryAlbums.length + " Alben") : ""
                             collections: app.recentLibrary.length > 0 ? app.recentLibrary : app.libraryAlbums
-                            tracks: []
                             showAuthBanner: true
                             loading: app.libraryLoading
                             loadError: app.libraryError
@@ -454,6 +442,21 @@ Window {
                         AlbumDetailView {
                             anchors.fill: parent
                             visible: win.currentPage === "album"
+                        }
+
+                        CollectionGridView {
+                            anchors.fill: parent
+                            visible: win.currentPage === "category"
+                            heading: app.activeCategory.name || "Kategorie"
+                            subheading: "Playlists"
+                            collections: app.categoryPlaylists
+                            loading: app.categoryLoading
+                            loadError: app.categoryError
+                            loadErrorText: "Playlists konnten nicht geladen werden."
+                            emptyText: "Keine Playlists in dieser Kategorie."
+                            onRetryRequested: app.openCategory(app.activeCategory)
+                            onCollectionOpened: (c) => win.openCollectionItem(c)
+                            onCollectionPlayNow: (c) => win.openCollectionItem(c)
                         }
 
                         SearchView {
@@ -667,7 +670,7 @@ Window {
                     // setPaused() is ignored while stopped, so resume from the frozen angle.
                     property real spinStart: 0
 
-                    NumberAnimation on rotation {
+                    RotationAnimator on rotation {
                         from: vinylDisc.spinStart
                         to: vinylDisc.spinStart + 360
                         duration: 4200

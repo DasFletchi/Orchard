@@ -11,3 +11,6 @@ orchard-poc
 *.log
 .cache/
 *.wvd
+
+# Packaged builds are release artifacts, not source.
+*.AppImage

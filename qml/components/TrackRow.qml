@@ -58,7 +58,10 @@ Rectangle {
             Layout.preferredWidth: 36
             Layout.preferredHeight: 36
             cornerRadius: 5
-            source: root.trackData.artworkUrl || ""
+            animated: false
+            // Album pages hide the thumbnail. Never request/decode artwork for
+            // rows that do not paint it (up to 100 tracks per album).
+            source: root.showCover ? (root.trackData.artworkUrl || "") : ""
         }
 
         // Title + Artist
@@ -118,6 +121,12 @@ Rectangle {
     }
 
     HoverHandler { id: hover }
+
+    HoverWarm {
+        hovered: hover.hovered
+        ready: !!(root.trackData && root.trackData.id)
+        onWarmed: app.prefetchTrack(root.trackData)
+    }
 
     MouseArea {
         anchors.fill: parent

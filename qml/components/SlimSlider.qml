@@ -8,6 +8,9 @@ Item {
     property color fillColor: Theme.accent
     property color trackColor: Theme.border
     property bool showThumbOnHover: true
+    /// Emit while dragging, not only on release. Off by default because most
+    /// sliders write a setting and do not need a value on every mouse move.
+    property bool live: false
     readonly property real step: 0.02
 
     signal moved(real newValue)
@@ -52,9 +55,15 @@ Item {
     MouseArea {
         id: dragArea
         anchors.fill: parent
+        enabled: root.enabled
         cursorShape: Qt.PointingHandCursor
         onClicked: (mouse) => {
             root.moved(Math.max(0.0, Math.min(1.0, mouse.x / Math.max(1, width))))
+        }
+        onPositionChanged: (mouse) => {
+            if (root.live && dragArea.pressed) {
+                root.moved(Math.max(0.0, Math.min(1.0, mouse.x / Math.max(1, width))))
+            }
         }
         onReleased: (mouse) => {
             if (pressed) {

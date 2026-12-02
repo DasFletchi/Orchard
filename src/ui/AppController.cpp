@@ -49,12 +49,11 @@ QVariantMap stationToMap(const StationItem& s) {
   return {
       {QStringLiteral("id"), s.id},
       {QStringLiteral("catalogId"), s.id},
-      {QStringLiteral("isPlaylist"), s.isPlaylist},
       {QStringLiteral("isLibrary"), false},
       {QStringLiteral("title"), s.title},
-      {QStringLiteral("subtitle"),
-       s.isPlaylist ? QStringLiteral("Mix") : QStringLiteral("Sender")},
+      {QStringLiteral("subtitle"), QStringLiteral("Sender")},
       {QStringLiteral("artworkUrl"), s.artworkUrl},
+      {QStringLiteral("artworkSmallUrl"), s.artworkSmallUrl},
       {QStringLiteral("bgColor"), s.bgColorHex},
       {QStringLiteral("tracks"), QVariantList{}},
   };
@@ -74,6 +73,7 @@ QVariantMap collectionToMap(const CollectionItem& c) {
       {QStringLiteral("title"), c.title},
       {QStringLiteral("subtitle"), c.subtitle},
       {QStringLiteral("artworkUrl"), c.artworkUrl},
+      {QStringLiteral("artworkSmallUrl"), c.artworkSmallUrl},
       {QStringLiteral("bgColor"), c.bgColorHex},
       {QStringLiteral("releaseYear"), c.releaseYear},
       {QStringLiteral("genre"), c.genre},
@@ -120,6 +120,8 @@ AppController::AppController(QObject* parent)
     if (cfg.contains(QStringLiteral("volume"))) {
       player_->setVolume(cfg.value(QStringLiteral("volume")).toDouble(0.85));
     }
+    player_->setBassBoost(cfg.value(QStringLiteral("bassBoost")).toDouble(0.0));
+    player_->setPunchEnabled(cfg.value(QStringLiteral("punchEnabled")).toBool(false));
     if (cfg.contains(QStringLiteral("discordEnabled"))) {
       discord_->setEnabled(cfg.value(QStringLiteral("discordEnabled")).toBool(true));
     }
@@ -160,29 +162,61 @@ AppController::AppController(QObject* parent)
     showStatus(err);
   });
 
-  connect(api_, &AppleMusicClient::discoverChartsLoaded, this,
-          [this](const QVector<CollectionItem>& albums, const QVector<CollectionItem>& playlists,
-                 const QVector<TrackItem>& topTracks) {
-            chartsLoading_ = false;
-            chartsError_ = false;
-            chartAlbums_ = toVariantList(albums, [](const auto& a) { return collectionToMap(a); });
-            chartPlaylists_ =
-                toVariantList(playlists, [](const auto& p) { return collectionToMap(p); });
-            chartTracks_ = toVariantList(topTracks, [](const auto& t) { return trackToMap(t); });
-            emit catalogChanged();
-          });
-
   connect(api_, &AppleMusicClient::stationsLoaded, this,
           [this](const QVector<StationItem>& stations) {
-            personalStationId_.clear();
+            stationsLoading_ = false;
+            stationsError_ = false;
+            // Entdecken is a sender shelf, not a second mix shelf. Keep the
+            // recommendation feed's playlist mixes out of this list.
+            QVariantList visibleStations;
             for (const auto& s : stations) {
-              if (s.isPersonal) {
-                personalStationId_ = s.id;
-                break;
-              }
+              if (!s.isPlaylist) visibleStations.push_back(stationToMap(s));
             }
-            stations_ = toVariantList(stations, [](const auto& s) { return stationToMap(s); });
+            stations_ = std::move(visibleStations);
             emit stationsChanged();
+          });
+
+  connect(api_, &AppleMusicClient::stationsLoadFailed, this, [this]() {
+    stationsLoading_ = false;
+    stationsError_ = true;
+    emit stationsChanged();
+  });
+
+  connect(api_, &AppleMusicClient::discoverCategoriesLoaded, this,
+          [this](const QVector<GenreItem>& categories) {
+            categoriesLoading_ = false;
+            categoriesError_ = false;
+            categories_ = toVariantList(categories, [](const auto& c) {
+              return QVariantMap{
+                  {QStringLiteral("id"), c.id},
+                  {QStringLiteral("name"), c.name},
+              };
+            });
+            emit categoriesChanged();
+          });
+
+  connect(api_, &AppleMusicClient::discoverCategoriesFailed, this, [this]() {
+    categoriesLoading_ = false;
+    if (categories_.isEmpty()) categoriesError_ = true;
+    emit categoriesChanged();
+  });
+
+  connect(api_, &AppleMusicClient::categoryPlaylistsLoaded, this,
+          [this](const QString& categoryId, const QVector<CollectionItem>& playlists) {
+            if (categoryId != activeCategory_.value(QStringLiteral("id")).toString()) return;
+            categoryLoading_ = false;
+            categoryError_ = false;
+            categoryPlaylists_ =
+                toVariantList(playlists, [](const auto& p) { return collectionToMap(p); });
+            emit categoryChanged();
+          });
+
+  connect(api_, &AppleMusicClient::categoryPlaylistsFailed, this,
+          [this](const QString& categoryId) {
+            if (categoryId != activeCategory_.value(QStringLiteral("id")).toString()) return;
+            categoryLoading_ = false;
+            if (categoryPlaylists_.isEmpty()) categoryError_ = true;
+            emit categoryChanged();
           });
 
   connect(api_, &AppleMusicClient::stationTracksLoaded, this,
@@ -242,6 +276,10 @@ AppController::AppController(QObject* parent)
             if (!tokens_->isSignedIn()) return;
             noteLibraryResponse(QStringLiteral("recent"));
             recentLibrary_ = toVariantList(items, [](const auto& c) { return collectionToMap(c); });
+            // The recent shelf is the first thing the library page paints.
+            // Do not keep its skeleton up while the three background lists
+            // are still in flight.
+            if (!recentLibrary_.isEmpty()) libraryLoading_ = false;
             emit libraryChanged();
           });
 
@@ -257,7 +295,8 @@ AppController::AppController(QObject* parent)
           [this](const QVector<TrackItem>& songs) {
             if (!tokens_->isSignedIn()) return;
             noteLibraryResponse(QStringLiteral("songs"));
-            libraryError_ = false;
+            songsLoading_ = false;
+            songsError_ = false;
             songsLoaded_ = true;
             librarySongs_ = toVariantList(songs, [](const auto& t) { return trackToMap(t); });
             emit libraryChanged();
@@ -272,6 +311,17 @@ AppController::AppController(QObject* parent)
             emit libraryChanged();
           });
 
+  connect(api_, &AppleMusicClient::libraryRequestFailed, this, [this](const QString& key) {
+    if (!tokens_->isSignedIn()) return;
+    // A cache hit already answered this key; a later network failure must not
+    // turn a working offline library into an error page.
+    if (key == QStringLiteral("songs") && !libraryCompleted_.contains(key)) {
+      songsLoading_ = false;
+      songsError_ = true;
+    }
+    noteLibraryResponse(key, false);
+  });
+
   connect(api_, &AppleMusicClient::collectionDetailLoaded, this,
           [this](const CollectionItem& col) {
             const QString requestedId =
@@ -283,27 +333,10 @@ AppController::AppController(QObject* parent)
             activeCollection_ = collectionToMap(col);
             emit activeCollectionChanged();
 
-            // A mix from the "For You" row starts playing once its track list
-            // arrives instead of making the user press play again.
-            if (!pendingPlayCollectionId_.isEmpty() && col.id == pendingPlayCollectionId_) {
-              pendingPlayCollectionId_.clear();
-              // A mix that is over is not the end: the personal station feed
-              // keeps the music going (Apple's autoplay behaves the same way).
-              // Set after playCollection: playing a list ends any station.
-              const bool hasTracks =
-                  !activeCollection_.value(QStringLiteral("tracks")).toList().isEmpty();
-              playCollection(activeCollection_, false);
-              mixQueue_ = hasTracks;
-              if (!hasTracks) showStatus(QStringLiteral("Dieser Mix enthält gerade keine Titel."));
-            }
           });
 
   connect(api_, &AppleMusicClient::collectionDetailFailed, this, [this](const QString& id) {
     if (activeCollection_.value(QStringLiteral("id")).toString() != id) return;
-    if (pendingPlayCollectionId_ == id) {
-      pendingPlayCollectionId_.clear();
-      showStatus(QStringLiteral("Mix konnte nicht geladen werden."));
-    }
     ++collectionLoadEpoch_;
     // A cached copy was already delivered; keep showing it.
     if (!activeCollection_.value(QStringLiteral("title")).toString().isEmpty()) return;
@@ -366,11 +399,25 @@ AppController::AppController(QObject* parent)
     showStatus(QStringLiteral("Apple-Sitzung abgelaufen, bitte neu anmelden."));
   });
   connect(api_, &AppleMusicClient::requestFailed, this, &AppController::showStatus);
+  connect(discord_, &DiscordRpc::statusChanged, this, &AppController::discordConfigChanged);
 
-  connect(player_, &AudioPlayer::stateChanged, this, [this](AudioPlayer::PlaybackState) {
+  connect(player_, &AudioPlayer::stateChanged, this, [this](AudioPlayer::PlaybackState state) {
     emit playbackStateChanged();
     mpris_->notifyPlaybackStateChanged();
     syncDiscord();
+    if (state == AudioPlayer::PlaybackState::Playing) {
+      const QString startedId = currentTrack_.value(QStringLiteral("id")).toString();
+      const quint64 startedGeneration = playGeneration_;
+      // Wait for the first buffer to settle before spending a second network
+      // worker on the following track. The fixed fallback in startQueueIndex
+      // covers a slow start; whichever runs first wins the prefetch slot.
+      QTimer::singleShot(150, this, [this, startedId, startedGeneration]() {
+        if (startedGeneration != playGeneration_) return;
+        if (currentTrack_.value(QStringLiteral("id")).toString() != startedId) return;
+        if (player_->state() != AudioPlayer::PlaybackState::Playing) return;
+        prefetchNextTrack();
+      });
+    }
   });
 
   connect(player_, &AudioPlayer::positionChanged, this, [this](qint64 posMs) {
@@ -389,6 +436,8 @@ AppController::AppController(QObject* parent)
   });
 
   connect(player_, &AudioPlayer::qualityChanged, this, &AppController::qualityChanged);
+  connect(player_, &AudioPlayer::soundFxAvailabilityChanged, this,
+          [this](bool) { emit audioFxChanged(); });
 
   connect(player_, &AudioPlayer::trackFinished, this, [this]() {
     // A station is already endless: repeat and shuffle must not trap it on the
@@ -410,6 +459,8 @@ AppController::AppController(QObject* parent)
 AppController::~AppController() {
   QJsonObject cfg;
   cfg[QStringLiteral("volume")] = player_->volume();
+  cfg[QStringLiteral("bassBoost")] = player_->bassBoost();
+  cfg[QStringLiteral("punchEnabled")] = player_->punchEnabled();
   cfg[QStringLiteral("discordEnabled")] = discord_->isEnabled();
   cfg[QStringLiteral("discordClientId")] = discord_->clientId();
   cfg[QStringLiteral("vinylEnabled")] = vinylEnabled_;
@@ -419,6 +470,16 @@ AppController::~AppController() {
               QString::fromUtf8(QJsonDocument(cfg).toJson(QJsonDocument::Compact)));
   delete cache_;
   cache_ = nullptr;
+
+  // AudioPlayer is a QObject child. Do not let QObject delete it at process
+  // exit: its destructor would run CDM/GStreamer shutdown while detached audio
+  // threads may still use those handles (the close path that froze KWin). The
+  // process is exiting, so the OS reclaims it.
+  if (player_) {
+    player_->prepareForExit();
+    player_->setParent(nullptr);
+    player_ = nullptr;
+  }
 }
 
 bool AppController::signedIn() const { return tokens_->isSignedIn(); }
@@ -435,13 +496,29 @@ bool AppController::isLoading() const {
   return player_->state() == AudioPlayer::PlaybackState::Loading;
 }
 double AppController::volume() const { return player_->volume(); }
+double AppController::bassBoost() const { return player_->bassBoost(); }
+bool AppController::punchEnabled() const { return player_->punchEnabled(); }
 QString AppController::qualityLabel() const { return player_->qualityLabel(); }
 bool AppController::discordEnabled() const { return discord_->isEnabled(); }
 QString AppController::discordClientId() const { return discord_->clientId(); }
+QString AppController::discordStatus() const { return discord_->statusText(); }
 
 void AppController::setVolume(double v) {
   player_->setVolume(v);
   emit volumeChanged();
+}
+
+void AppController::setBassBoost(double v) {
+  const double clamped = std::clamp(v, 0.0, 1.0);
+  if (player_->bassBoost() == clamped) return;
+  player_->setBassBoost(clamped);
+  emit audioFxChanged();
+}
+
+void AppController::setPunchEnabled(bool enabled) {
+  if (player_->punchEnabled() == enabled) return;
+  player_->setPunchEnabled(enabled);
+  emit audioFxChanged();
 }
 
 void AppController::setShuffleMode(bool shuffle) {
@@ -491,6 +568,14 @@ void AppController::bootstrap() {
   emit authChanged();
   refreshAll();
 
+  // Discover is one click away. Warm its two small requests after the library
+  // has had time to paint, so the page opens with content instead of a spinner
+  // without delaying the first window or the library itself.
+  QTimer::singleShot(1800, this, [this]() {
+    if (!tokens_->isSignedIn()) return;
+    if (!categoriesLoading_ && categories_.isEmpty()) loadDiscover();
+  });
+
   // A cached JWT that is still valid skips Apple's multi-megabyte web bundle
   // download entirely. Only an actual token rotation triggers one more reload.
   tokens_->refreshDeveloperTokenAsync();
@@ -521,8 +606,11 @@ void AppController::clearAccountState() {
   player_->stop();
 
   songsLoaded_ = false;
+  songsLoading_ = false;
+  songsError_ = false;
   libraryLoading_ = false;
   libraryError_ = false;
+  libraryFailedCount_ = 0;
   libraryPending_ = 0;
   libraryCompleted_.clear();
   ++libraryLoadEpoch_;
@@ -533,8 +621,11 @@ void AppController::clearAccountState() {
   librarySongs_.clear();
   libraryPlaylists_.clear();
   stations_.clear();
-  endStation();
+  stationsLoading_ = false;
+  stationsError_ = false;
+  ++stationsLoadEpoch_;
   emit stationsChanged();
+  endStation();
   emit libraryChanged();
 
   searchQuery_.clear();
@@ -567,24 +658,37 @@ void AppController::refreshAll() {
   if (tokens_->isSignedIn()) {
     libraryLoading_ = true;
     libraryError_ = false;
+    libraryFailedCount_ = 0;
+    songsLoading_ = true;
+    songsError_ = false;
     libraryPending_ = 4;
     libraryCompleted_.clear();
     const quint64 loadEpoch = ++libraryLoadEpoch_;
     emit libraryChanged();
 
-    // The API emits no failure signal for library requests; end the skeleton
-    // instead of leaving it spinning forever on a dead session or rate limit.
+    // The API emits no failure signal for library requests; one deadline ends
+    // both the global skeleton and the songs-page skeleton on a dead session
+    // or rate limit, without waiting for every request.
     QTimer::singleShot(12000, this, [this, loadEpoch]() {
-      if (loadEpoch != libraryLoadEpoch_ || !libraryLoading_) return;
-      libraryLoading_ = false;
-      libraryPending_ = 0;
-      libraryCompleted_.clear();
-      libraryError_ = true;
+      if (loadEpoch != libraryLoadEpoch_) return;
+      if (!libraryLoading_ && !songsLoading_) return;
+      if (libraryLoading_) {
+        libraryLoading_ = false;
+        libraryPending_ = 0;
+        libraryCompleted_.clear();
+        libraryError_ = true;
+      }
+      if (songsLoading_) {
+        songsLoading_ = false;
+        songsError_ = true;
+      }
       emit libraryChanged();
     });
 
     api_->fetchStorefront();
-    loadStations();
+    // Sender and category requests belong to Discover. Starting them here
+    // delayed the visible library and made every launch perform work for a
+    // page the user had not opened yet.
     api_->fetchLibraryRecentlyAdded();
     api_->fetchLibraryAlbums();
     api_->fetchLibrarySongs();
@@ -593,42 +697,93 @@ void AppController::refreshAll() {
 }
 
 void AppController::loadDiscover() {
-  if (tokens_->developerToken().isEmpty()) return;
+  if (tokens_->developerToken().isEmpty()) {
+    categoriesLoading_ = false;
+    if (categories_.isEmpty()) categoriesError_ = true;
+    emit categoriesChanged();
+    return;
+  }
+  // The delayed warm-up and a click on Entdecken can overlap. Reusing the
+  // request already in flight avoids a second categories round trip.
+  if (categoriesLoading_) {
+    loadStations();
+    return;
+  }
 
-  chartsLoading_ = true;
-  chartsError_ = false;
-  const quint64 loadEpoch = ++chartsLoadEpoch_;
-  emit catalogChanged();
+  categoriesLoading_ = true;
+  categoriesError_ = false;
+  const quint64 loadEpoch = ++categoriesLoadEpoch_;
+  emit categoriesChanged();
 
-  // Charts has no failure signal either; never leave an endless skeleton.
+  // The category request has no failure signal for a dead token; never leave
+  // an endless skeleton.
   QTimer::singleShot(12000, this, [this, loadEpoch]() {
-    if (loadEpoch != chartsLoadEpoch_ || !chartsLoading_) return;
-    chartsLoading_ = false;
-    chartsError_ = true;
-    emit catalogChanged();
+    if (loadEpoch != categoriesLoadEpoch_ || !categoriesLoading_) return;
+    categoriesLoading_ = false;
+    categoriesError_ = true;
+    emit categoriesChanged();
   });
 
-  api_->fetchDiscoverCharts();
+  api_->fetchDiscoverCategories();
   loadStations();
 }
 
 void AppController::loadStations() {
   if (!tokens_->isSignedIn()) {
+    stationsLoading_ = false;
+    stationsError_ = false;
     if (!stations_.isEmpty()) {
       stations_.clear();
       emit stationsChanged();
     }
     return;
   }
+  if (stationsLoading_) return;
+
+  stationsLoading_ = true;
+  stationsError_ = false;
+  const quint64 loadEpoch = ++stationsLoadEpoch_;
+  emit stationsChanged();
+
+  QTimer::singleShot(12000, this, [this, loadEpoch]() {
+    if (loadEpoch != stationsLoadEpoch_ || !stationsLoading_) return;
+    stationsLoading_ = false;
+    stationsError_ = true;
+    emit stationsChanged();
+  });
+
   api_->fetchStations();
+}
+
+void AppController::openCategory(const QVariantMap& category) {
+  const QString id = category.value(QStringLiteral("id")).toString();
+  if (id.isEmpty()) return;
+
+  activeCategory_ = QVariantMap{
+      {QStringLiteral("id"), id},
+      {QStringLiteral("name"), category.value(QStringLiteral("name")).toString()},
+  };
+  categoryPlaylists_.clear();
+  categoryLoading_ = true;
+  categoryError_ = false;
+  const quint64 loadEpoch = ++categoryLoadEpoch_;
+  emit categoryChanged();
+
+  QTimer::singleShot(12000, this, [this, id, loadEpoch]() {
+    if (loadEpoch != categoryLoadEpoch_) return;
+    if (id != activeCategory_.value(QStringLiteral("id")).toString()) return;
+    if (!categoryLoading_) return;
+    categoryLoading_ = false;
+    categoryError_ = true;
+    emit categoryChanged();
+  });
+
+  api_->fetchCategoryPlaylists(id, activeCategory_.value(QStringLiteral("name")).toString());
 }
 
 void AppController::playStation(const QVariantMap& station) {
   const QString id = station.value(QStringLiteral("id")).toString();
   if (id.isEmpty()) return;
-  // A pending mix must not start over the station the user just picked.
-  pendingPlayCollectionId_.clear();
-  mixQueue_ = false;
 
   player_->stop();
   clearPlaybackState();
@@ -645,6 +800,8 @@ void AppController::playStation(const QVariantMap& station) {
   requestStationTracks();
 }
 
+void AppController::playRecommendation(const QVariantMap& item) { playStation(item); }
+
 void AppController::requestStationTracks() {
   if (!stationMode_ || stationFetching_ || activeStationId_.isEmpty()) return;
   stationFetching_ = true;
@@ -656,41 +813,10 @@ void AppController::endStation() {
   stationFetching_ = false;
   stationWaitForTracks_ = false;
   activeStationId_.clear();
-  pendingPlayCollectionId_.clear();
-  mixQueue_ = false;
   emit stationChanged();
-}
-
-void AppController::continueWithStation() {
-  if (personalStationId_.isEmpty()) return;
-  mixQueue_ = false;
-  stationMode_ = true;
-  activeStationId_ = personalStationId_;
-  stationFetching_ = false;
-  stationWaitForTracks_ = true;
-  queue_.clear();
-  queueIndex_ = -1;
-  emit queueChanged();
-  emit stationChanged();
-  showStatus(QStringLiteral("Mix zu Ende – dein Sender läuft weiter."));
-  requestStationTracks();
-}
-
-void AppController::playRecommendation(const QVariantMap& item) {
-  if (item.value(QStringLiteral("isPlaylist")).toBool()) {
-    const QString id = item.value(QStringLiteral("id")).toString();
-    if (id.isEmpty()) return;
-    pendingPlayCollectionId_ = id;
-    openCollection(id, /*isPlaylist=*/true, /*isLibrary=*/false);
-    return;
-  }
-  playStation(item);
 }
 
 void AppController::openCollection(const QString& id, bool isPlaylist, bool isLibrary) {
-  if (!pendingPlayCollectionId_.isEmpty() && pendingPlayCollectionId_ != id) {
-    pendingPlayCollectionId_.clear();
-  }
   // Drop the previous album immediately; otherwise the detail page keeps
   // showing the old track list until the new request lands. Retrying after a
   // failure also resets the error state.
@@ -711,10 +837,6 @@ void AppController::openCollection(const QString& id, bool isPlaylist, bool isLi
     if (loadEpoch != collectionLoadEpoch_) return;
     if (activeCollection_.value(QStringLiteral("id")).toString() != id) return;
     if (!activeCollection_.value(QStringLiteral("loading")).toBool()) return;
-    if (pendingPlayCollectionId_ == id) {
-      pendingPlayCollectionId_.clear();
-      showStatus(QStringLiteral("Mix konnte nicht geladen werden."));
-    }
     activeCollection_[QStringLiteral("loading")] = false;
     activeCollection_[QStringLiteral("error")] = true;
     emit activeCollectionChanged();
@@ -765,13 +887,21 @@ void AppController::search(const QString& query) {
   api_->searchCatalog(searchQuery_);
 }
 
-void AppController::noteLibraryResponse(const QString& key) {
+void AppController::noteLibraryResponse(const QString& key, bool ok) {
   // asyncGet can deliver a cached body and then the network body for the same
   // endpoint; count each endpoint only once per refresh.
   if (libraryCompleted_.contains(key)) return;
   libraryCompleted_.insert(key);
+  if (!ok) ++libraryFailedCount_;
   if (libraryPending_ > 0) --libraryPending_;
-  if (libraryPending_ == 0) libraryLoading_ = false;
+  if (libraryPending_ == 0) {
+    libraryLoading_ = false;
+    // Content that did arrive stays usable. Only report a library-wide error
+    // when every list is empty; the songs page has its own retry state.
+    const bool anyContent = !recentLibrary_.isEmpty() || !libraryAlbums_.isEmpty() ||
+                            !librarySongs_.isEmpty() || !libraryPlaylists_.isEmpty();
+    libraryError_ = libraryFailedCount_ > 0 && !anyContent;
+  }
 }
 
 void AppController::playTrackFromList(const QVariantList& tracks, int index) {
@@ -789,6 +919,17 @@ void AppController::playTrackMap(const QVariantMap& track) {
   queue_ = {track};
   emit queueChanged();
   startQueueIndex(0);
+}
+
+void AppController::prefetchTrack(const QVariantMap& track) {
+  if (track.isEmpty()) return;
+  const QString id = track.value(QStringLiteral("id")).toString();
+  if (id.isEmpty() || id == currentTrack_.value(QStringLiteral("id")).toString()) return;
+  player_->prefetchAppleTrack(
+      id,
+      track.value(QStringLiteral("catalogId")).toString(),
+      track.value(QStringLiteral("isLibrary")).toBool(),
+      track.value(QStringLiteral("previewUrl")).toString());
 }
 
 void AppController::playCollection(const QVariantMap& collection, bool shuffle) {
@@ -864,6 +1005,7 @@ void AppController::clearPlaybackState() {
 
 void AppController::startQueueIndex(int idx) {
   if (idx < 0 || idx >= queue_.size()) return;
+  const quint64 playGeneration = ++playGeneration_;
   queueIndex_ = idx;
   currentTrack_ = queue_.at(idx).toMap();
   positionMs_ = 0;
@@ -885,11 +1027,30 @@ void AppController::startQueueIndex(int idx) {
   const QString preview = currentTrack_.value(QStringLiteral("previewUrl")).toString();
 
   player_->playAppleTrack(id, catId, isLib, preview);
+  // Warm the next title as soon as the current one is audible, but keep a
+  // fallback deadline for slow starts and rapid skips. The generation guard
+  // makes sure a stale timer cannot warm a queue position the user left.
+  QTimer::singleShot(1200, this, [this, playGeneration]() {
+    if (playGeneration != playGeneration_) return;
+    prefetchNextTrack();
+  });
   // While the last buffered song plays, fetch the next slice of the station.
   if (stationMode_ && queueIndex_ + 1 >= queue_.size()) requestStationTracks();
   api_->fetchLyrics(catId);
   mpris_->notifyTrackChanged();
   syncDiscord();
+}
+
+void AppController::prefetchNextTrack() {
+  if (shuffleMode_ || queueIndex_ < 0 || queueIndex_ + 1 >= queue_.size()) return;
+  const QVariantMap next = queue_.at(queueIndex_ + 1).toMap();
+  const QString id = next.value(QStringLiteral("id")).toString();
+  if (id.isEmpty()) return;
+  player_->prefetchAppleTrack(
+      id,
+      next.value(QStringLiteral("catalogId")).toString(),
+      next.value(QStringLiteral("isLibrary")).toBool(),
+      next.value(QStringLiteral("previewUrl")).toString());
 }
 
 void AppController::togglePlayPause() {
@@ -941,8 +1102,6 @@ void AppController::nextTrack() {
     startQueueIndex(queueIndex_ + 1);
   } else if (repeatMode_) {
     startQueueIndex(0);
-  } else if (mixQueue_ && !personalStationId_.isEmpty()) {
-    continueWithStation();
   } else {
     player_->stop();
   }
