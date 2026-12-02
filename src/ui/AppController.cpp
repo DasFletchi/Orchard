@@ -145,7 +145,8 @@ AppController::AppController(QObject* parent)
 
     // Drop late responses and scoped cache entries from the previous account.
     const QString userToken = tokens_->musicUserToken();
-    if (userToken != lastUserToken_) {
+    const bool accountChanged = userToken != lastUserToken_;
+    if (accountChanged) {
       lastUserToken_ = userToken;
       api_->setSessionEpoch(++sessionEpoch_);
       // A manual token paste / account switch must not keep the old library.
@@ -155,7 +156,14 @@ AppController::AppController(QObject* parent)
 
     player_->setCredentials(tokens_->developerToken(), tokens_->musicUserToken());
     emit authChanged();
-    refreshAll();
+    // A rotated developer token only refreshes player credentials. Reloading
+    // the library here repeated every request on each stale-JWT launch; do it
+    // only when the library never loaded or its first load failed.
+    if (accountChanged ||
+        (tokens_->isSignedIn() &&
+         (libraryError_ || (!libraryLoaded_ && libraryPendingKeys_.isEmpty())))) {
+      refreshAll();
+    }
   });
   connect(tokens_, &TokenStore::loginFailed, this, [this](const QString& err) {
     sessionRecoveryInFlight_ = false;
@@ -274,8 +282,9 @@ AppController::AppController(QObject* parent)
   connect(api_, &AppleMusicClient::libraryRecentlyAddedLoaded, this,
           [this](const QVector<CollectionItem>& items) {
             if (!tokens_->isSignedIn()) return;
-            noteLibraryResponse(QStringLiteral("recent"));
             recentLibrary_ = toVariantList(items, [](const auto& c) { return collectionToMap(c); });
+            // Finish the batch only after the list it checks is populated.
+            noteLibraryResponse(QStringLiteral("recent"));
             // The recent shelf is the first thing the library page paints.
             // Do not keep its skeleton up while the three background lists
             // are still in flight.
@@ -286,36 +295,38 @@ AppController::AppController(QObject* parent)
   connect(api_, &AppleMusicClient::libraryAlbumsLoaded, this,
           [this](const QVector<CollectionItem>& albums) {
             if (!tokens_->isSignedIn()) return;
-            noteLibraryResponse(QStringLiteral("albums"));
             libraryAlbums_ = toVariantList(albums, [](const auto& c) { return collectionToMap(c); });
+            noteLibraryResponse(QStringLiteral("albums"));
             emit libraryChanged();
           });
 
   connect(api_, &AppleMusicClient::librarySongsLoaded, this,
           [this](const QVector<TrackItem>& songs) {
             if (!tokens_->isSignedIn()) return;
-            noteLibraryResponse(QStringLiteral("songs"));
             songsLoading_ = false;
             songsError_ = false;
             songsLoaded_ = true;
             librarySongs_ = toVariantList(songs, [](const auto& t) { return trackToMap(t); });
+            noteLibraryResponse(QStringLiteral("songs"));
+            mergeLocalSearchHits();
             emit libraryChanged();
           });
 
   connect(api_, &AppleMusicClient::libraryPlaylistsLoaded, this,
           [this](const QVector<CollectionItem>& playlists) {
             if (!tokens_->isSignedIn()) return;
-            noteLibraryResponse(QStringLiteral("playlists"));
             libraryPlaylists_ =
                 toVariantList(playlists, [](const auto& c) { return collectionToMap(c); });
+            noteLibraryResponse(QStringLiteral("playlists"));
             emit libraryChanged();
           });
 
   connect(api_, &AppleMusicClient::libraryRequestFailed, this, [this](const QString& key) {
     if (!tokens_->isSignedIn()) return;
-    // A cache hit already answered this key; a later network failure must not
-    // turn a working offline library into an error page.
-    if (key == QStringLiteral("songs") && !libraryCompleted_.contains(key)) {
+    // A cache hit already answered this key and cleared songsLoading_; a
+    // later network failure must not turn a working offline library into an
+    // error page.
+    if (key == QStringLiteral("songs") && songsLoading_) {
       songsLoading_ = false;
       songsError_ = true;
     }
@@ -355,7 +366,7 @@ AppController::AppController(QObject* parent)
                 toVariantList(res.albums, [](const auto& a) { return collectionToMap(a); });
             searchPlaylists_ =
                 toVariantList(res.playlists, [](const auto& p) { return collectionToMap(p); });
-            emit searchChanged();
+            mergeLocalSearchHits();
           });
 
   connect(api_, &AppleMusicClient::lyricsLoaded, this,
@@ -566,15 +577,7 @@ void AppController::bootstrap() {
 
   player_->setCredentials(tokens_->developerToken(), tokens_->musicUserToken());
   emit authChanged();
-  refreshAll();
-
-  // Discover is one click away. Warm its two small requests after the library
-  // has had time to paint, so the page opens with content instead of a spinner
-  // without delaying the first window or the library itself.
-  QTimer::singleShot(1800, this, [this]() {
-    if (!tokens_->isSignedIn()) return;
-    if (!categoriesLoading_ && categories_.isEmpty()) loadDiscover();
-  });
+  loadLibrary(/*force=*/false);
 
   // A cached JWT that is still valid skips Apple's multi-megabyte web bundle
   // download entirely. Only an actual token rotation triggers one more reload.
@@ -608,11 +611,14 @@ void AppController::clearAccountState() {
   songsLoaded_ = false;
   songsLoading_ = false;
   songsError_ = false;
+  ++songsLoadEpoch_;
+  // Keep songsRequested_: the songs page stays mounted across an account
+  // switch, so the next sign-in should refill the list it is already showing.
   libraryLoading_ = false;
   libraryError_ = false;
   libraryFailedCount_ = 0;
-  libraryPending_ = 0;
-  libraryCompleted_.clear();
+  libraryLoaded_ = false;
+  libraryPendingKeys_.clear();
   ++libraryLoadEpoch_;
   sessionRecoveryAttempted_ = false;
   sessionRecoveryInFlight_ = false;
@@ -653,60 +659,100 @@ void AppController::signOut() {
   showStatus(QStringLiteral("Abgemeldet."));
 }
 
-void AppController::refreshAll() {
+void AppController::refreshAll() { loadLibrary(/*force=*/true); }
+
+void AppController::loadLibrary(bool force) {
   if (tokens_->developerToken().isEmpty()) return;
-  if (tokens_->isSignedIn()) {
-    libraryLoading_ = true;
-    libraryError_ = false;
-    libraryFailedCount_ = 0;
+  if (!tokens_->isSignedIn()) return;
+
+  libraryLoading_ = true;
+  libraryError_ = false;
+  libraryFailedCount_ = 0;
+  libraryLoaded_ = false;
+  libraryPendingKeys_ = {QStringLiteral("recent"), QStringLiteral("albums"),
+                         QStringLiteral("playlists")};
+  if (songsRequested_) {
+    libraryPendingKeys_.insert(QStringLiteral("songs"));
     songsLoading_ = true;
     songsError_ = false;
-    libraryPending_ = 4;
-    libraryCompleted_.clear();
-    const quint64 loadEpoch = ++libraryLoadEpoch_;
-    emit libraryChanged();
-
-    // The API emits no failure signal for library requests; one deadline ends
-    // both the global skeleton and the songs-page skeleton on a dead session
-    // or rate limit, without waiting for every request.
-    QTimer::singleShot(12000, this, [this, loadEpoch]() {
-      if (loadEpoch != libraryLoadEpoch_) return;
-      if (!libraryLoading_ && !songsLoading_) return;
-      if (libraryLoading_) {
-        libraryLoading_ = false;
-        libraryPending_ = 0;
-        libraryCompleted_.clear();
-        libraryError_ = true;
-      }
-      if (songsLoading_) {
-        songsLoading_ = false;
-        songsError_ = true;
-      }
-      emit libraryChanged();
-    });
-
-    api_->fetchStorefront();
-    // Sender and category requests belong to Discover. Starting them here
-    // delayed the visible library and made every launch perform work for a
-    // page the user had not opened yet.
-    api_->fetchLibraryRecentlyAdded();
-    api_->fetchLibraryAlbums();
-    api_->fetchLibrarySongs();
-    api_->fetchLibraryPlaylists();
+    ++songsLoadEpoch_;
   }
+  const quint64 loadEpoch = ++libraryLoadEpoch_;
+  emit libraryChanged();
+
+  // The API emits no failure signal for library requests; one deadline ends
+  // both the global skeleton and the songs-page skeleton on a dead session
+  // or rate limit, without waiting for every request.
+  QTimer::singleShot(12000, this, [this, loadEpoch]() {
+    if (loadEpoch != libraryLoadEpoch_) return;
+    if (!libraryLoading_ && !songsLoading_) return;
+    // A songs request started from the page itself has its own deadline; this
+    // batch timeout must not fail it just because the library took long.
+    const bool songsInBatch = libraryPendingKeys_.contains(QStringLiteral("songs"));
+    if (libraryLoading_) {
+      libraryLoading_ = false;
+      libraryPendingKeys_.clear();
+      libraryError_ = true;
+    }
+    if (songsLoading_ && songsInBatch) {
+      songsLoading_ = false;
+      songsError_ = true;
+      ++songsLoadEpoch_;
+    }
+    emit libraryChanged();
+  });
+
+  api_->fetchStorefront(force);
+  // Sender and category requests belong to Discover. Starting them here
+  // delayed the visible library and made every launch perform work for a
+  // page the user had not opened yet.
+  api_->fetchLibraryRecentlyAdded(force);
+  api_->fetchLibraryAlbums(force);
+  if (songsRequested_) api_->fetchLibrarySongs(force);
+  api_->fetchLibraryPlaylists(force);
 }
 
-void AppController::loadDiscover() {
+void AppController::ensureSongsLoaded() {
+  songsRequested_ = true;
+  if (!tokens_->isSignedIn()) {
+    songsLoading_ = false;
+    return;
+  }
+  if (songsLoaded_ && !songsError_) return;
+  if (songsLoading_) return;
+
+  songsLoading_ = true;
+  songsError_ = false;
+  const quint64 epoch = ++songsLoadEpoch_;
+  emit libraryChanged();
+
+  // The songs page can be opened long after the library deadline above ran.
+  // Give its own request the same bounded wait instead of an endless skeleton.
+  QTimer::singleShot(12000, this, [this, epoch]() {
+    if (epoch != songsLoadEpoch_ || !songsLoading_) return;
+    songsLoading_ = false;
+    songsError_ = true;
+    emit libraryChanged();
+  });
+
+  api_->fetchLibrarySongs(/*force=*/false);
+}
+
+void AppController::loadDiscover(bool force) {
   if (tokens_->developerToken().isEmpty()) {
     categoriesLoading_ = false;
     if (categories_.isEmpty()) categoriesError_ = true;
     emit categoriesChanged();
     return;
   }
-  // The delayed warm-up and a click on Entdecken can overlap. Reusing the
-  // request already in flight avoids a second categories round trip.
+  // Both shelves are already in memory: a revisit paints them without a
+  // request, a skeleton flash or a wasted cache read.
+  if (!force && !categories_.isEmpty() && !stations_.isEmpty()) return;
+
+  // A click on Entdecken and a token reload can overlap. Reusing the request
+  // already in flight avoids a second categories round trip.
   if (categoriesLoading_) {
-    loadStations();
+    if (stations_.isEmpty()) loadStations();
     return;
   }
 
@@ -724,8 +770,10 @@ void AppController::loadDiscover() {
     emit categoriesChanged();
   });
 
-  api_->fetchDiscoverCategories();
-  loadStations();
+  api_->fetchDiscoverCategories(force);
+  // Revisiting Discover reuses the stations already in memory instead of
+  // paying two recommendation round trips on every visit.
+  if (force || stations_.isEmpty()) loadStations();
 }
 
 void AppController::loadStations() {
@@ -845,6 +893,43 @@ void AppController::openCollection(const QString& id, bool isPlaylist, bool isLi
   api_->fetchCollectionDetail(id, isPlaylist, isLibrary);
 }
 
+QVariantList AppController::localSongHits(const QString& query) const {
+  QVariantList hits;
+  const QString lower = query.toLower();
+  for (const auto& v : librarySongs_) {
+    const QVariantMap m = v.toMap();
+    if (m.value(QStringLiteral("title")).toString().toLower().contains(lower) ||
+        m.value(QStringLiteral("artist")).toString().toLower().contains(lower)) {
+      hits.push_back(m);
+      if (hits.size() >= 10) break;
+    }
+  }
+  return hits;
+}
+
+void AppController::mergeLocalSearchHits() {
+  if (searchQuery_.isEmpty()) return;
+  // A library track and its catalog counterpart have different ids but share
+  // catalogId; match on that first so the same song does not appear twice.
+  const auto identity = [](const QVariantMap& track) {
+    const QString catalogId = track.value(QStringLiteral("catalogId")).toString();
+    return catalogId.isEmpty() ? track.value(QStringLiteral("id")).toString() : catalogId;
+  };
+  QVariantList merged = localSongHits(searchQuery_);
+  QSet<QString> seen;
+  for (const auto& v : merged) {
+    seen.insert(identity(v.toMap()));
+  }
+  for (const auto& v : searchTracks_) {
+    const QString key = identity(v.toMap());
+    if (!key.isEmpty() && seen.contains(key)) continue;
+    merged.push_back(v);
+    if (!key.isEmpty()) seen.insert(key);
+  }
+  searchTracks_ = std::move(merged);
+  emit searchChanged();
+}
+
 void AppController::search(const QString& query) {
   searchQuery_ = query.trimmed();
   searchError_ = false;
@@ -858,20 +943,13 @@ void AppController::search(const QString& query) {
     return;
   }
 
-  // Instant local match over cached library songs while catalog search loads.
-  QVariantList localHits;
-  const QString lower = searchQuery_.toLower();
-  for (const auto& v : librarySongs_) {
-    const QVariantMap m = v.toMap();
-    if (m.value(QStringLiteral("title")).toString().toLower().contains(lower) ||
-        m.value(QStringLiteral("artist")).toString().toLower().contains(lower)) {
-      localHits.push_back(m);
-      if (localHits.size() >= 10) break;
-    }
-  }
+  // Local matches need the library songs. If the songs page was never opened,
+  // load it now; a fresh cache fills librarySongs_ synchronously, and a slower
+  // response is merged into the visible results when it arrives.
+  ensureSongsLoaded();
 
   // Never leave old albums under a new query while the request is in flight.
-  searchTracks_ = localHits;
+  searchTracks_ = localSongHits(searchQuery_);
   searchAlbums_.clear();
   searchPlaylists_.clear();
   searchLoading_ = true;
@@ -889,13 +967,14 @@ void AppController::search(const QString& query) {
 
 void AppController::noteLibraryResponse(const QString& key, bool ok) {
   // asyncGet can deliver a cached body and then the network body for the same
-  // endpoint; count each endpoint only once per refresh.
-  if (libraryCompleted_.contains(key)) return;
-  libraryCompleted_.insert(key);
+  // endpoint; count each endpoint only once per refresh. A response that does
+  // not belong to the current refresh (for example a song request started
+  // after it) must not steal another request's pending slot.
+  if (!libraryPendingKeys_.remove(key)) return;
   if (!ok) ++libraryFailedCount_;
-  if (libraryPending_ > 0) --libraryPending_;
-  if (libraryPending_ == 0) {
+  if (libraryPendingKeys_.isEmpty()) {
     libraryLoading_ = false;
+    libraryLoaded_ = true;
     // Content that did arrive stays usable. Only report a library-wide error
     // when every list is empty; the songs page has its own retry state.
     const bool anyContent = !recentLibrary_.isEmpty() || !libraryAlbums_.isEmpty() ||

@@ -48,3 +48,6 @@ SOURCES += \
     $$PWD/src/ui/ArtworkProvider.cpp
 
 RESOURCES += $$PWD/qml/qml.qrc
+
+# Embed QML bytecode in the resource so a cold start does not compile QML.
+CONFIG += qtquickcompiler

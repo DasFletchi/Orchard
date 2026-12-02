@@ -1,6 +1,8 @@
 #include <QCoreApplication>
+#include <QStandardPaths>
 #include <cassert>
 #include <iostream>
+#include <sqlite3.h>
 
 #include "../src/core/AppleMusicClient.h"
 #include "../src/core/LocalCache.h"
@@ -35,6 +37,27 @@ int main(int argc, char* argv[]) {
   cache.put(QStringLiteral("test:key"), QStringLiteral("{\"ok\":true}"));
   const auto val = cache.get(QStringLiteral("test:key"));
   assert(val.has_value() && *val == QStringLiteral("{\"ok\":true}"));
+  qint64 age = -1;
+  const auto fresh = cache.get(QStringLiteral("test:key"), 60, &age);
+  assert(fresh.has_value() && age >= 0 && age <= 5);
+
+  // Age the row directly, then verify the freshness filter hides it while the
+  // unfiltered read still reports its age. This is what keeps a five-minute
+  // library cache from being treated as fresh forever.
+  const QString dbPath =
+      QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
+      QStringLiteral("/orchard.db");
+  sqlite3* raw = nullptr;
+  assert(sqlite3_open(dbPath.toUtf8().constData(), &raw) == SQLITE_OK);
+  assert(sqlite3_exec(raw,
+                      "UPDATE kv_cache SET updated_at=updated_at-1000 WHERE key='test:key';",
+                      nullptr, nullptr, nullptr) == SQLITE_OK);
+  sqlite3_close(raw);
+  assert(!cache.get(QStringLiteral("test:key"), 60));
+  age = -1;
+  const auto stale = cache.get(QStringLiteral("test:key"), -1, &age);
+  assert(stale.has_value() && age >= 995);
+
   cache.remove(QStringLiteral("test:key"));
 
   std::cout << "LyricsParser + LocalCache OK\n";

@@ -21,6 +21,16 @@ namespace orchard {
 
 namespace {
 
+// Cached bodies older than these windows are painted first and refreshed in
+// the background. Younger bodies skip the network entirely, so switching back
+// to a page is instant and a launch does not re-download unchanged libraries.
+constexpr qint64 kLibraryFreshSeconds = 300;
+constexpr qint64 kCollectionFreshSeconds = 600;
+constexpr qint64 kLibraryCollectionFreshSeconds = 120;
+constexpr qint64 kCategoryFreshSeconds = 600;
+constexpr qint64 kGenresFreshSeconds = 86400;
+constexpr qint64 kStorefrontFreshSeconds = 3600;
+
 QString formatArtwork(const QJsonObject& artwork, int size = 480) {
   QString url = artwork.value(QStringLiteral("url")).toString();
   if (url.isEmpty()) return {};
@@ -226,23 +236,29 @@ AppleMusicClient::AppleMusicClient(TokenStore* tokens, LocalCache* cache, QObjec
 
 void AppleMusicClient::setSessionEpoch(quint64 epoch) { sessionEpoch_ = epoch; }
 
-void AppleMusicClient::asyncGet(const QString& path, const QString& cacheKey, JsonCallback cb) {
-  asyncRequest("GET", path, cacheKey, {}, std::move(cb));
+void AppleMusicClient::asyncGet(const QString& path,
+                                const QString& cacheKey,
+                                JsonCallback cb,
+                                qint64 maxAgeSeconds) {
+  asyncRequest("GET", path, cacheKey, {}, std::move(cb), maxAgeSeconds);
 }
 
 void AppleMusicClient::asyncPost(const QString& path, const QByteArray& body, JsonCallback cb) {
-  asyncRequest("POST", path, {}, body, std::move(cb));
+  asyncRequest("POST", path, {}, body, std::move(cb), 0);
 }
 
 void AppleMusicClient::asyncRequest(const char* method,
                                     const QString& path,
                                     const QString& cacheKey,
                                     const QByteArray& body,
-                                    JsonCallback cb) {
+                                    JsonCallback cb,
+                                    qint64 maxAgeSeconds) {
   const quint64 epoch = sessionEpoch_;
   if (!cacheKey.isEmpty() && cache_) {
-    if (const auto cached = cache_->get(cacheKey)) {
+    qint64 cacheAge = -1;
+    if (const auto cached = cache_->get(cacheKey, -1, &cacheAge)) {
       cb(cached->toUtf8(), 200);
+      if (maxAgeSeconds > 0 && cacheAge >= 0 && cacheAge <= maxAgeSeconds) return;
     }
   }
 
@@ -297,7 +313,7 @@ void AppleMusicClient::asyncRequest(const char* method,
   }).detach();
 }
 
-void AppleMusicClient::fetchStorefront() {
+void AppleMusicClient::fetchStorefront(bool force) {
   if (!tokens_->isSignedIn()) return;
   asyncGet(QStringLiteral("/v1/me/storefront"),
            QStringLiteral("me:storefront:") + accountCacheScope(tokens_),
@@ -308,10 +324,11 @@ void AppleMusicClient::fetchStorefront() {
              if (!data.isEmpty()) {
                tokens_->setStorefront(data.at(0).toObject().value(QStringLiteral("id")).toString());
              }
-           });
+           },
+           force ? 0 : kStorefrontFreshSeconds);
 }
 
-void AppleMusicClient::fetchDiscoverCategories() {
+void AppleMusicClient::fetchDiscoverCategories(bool force) {
   const QString sf = tokens_->storefront();
   // Genres are stable and small, so a cached response makes Discover instant.
   asyncGet(QStringLiteral("/v1/catalog/%1/genres").arg(sf),
@@ -322,7 +339,8 @@ void AppleMusicClient::fetchDiscoverCategories() {
                return;
              }
              emit discoverCategoriesLoaded(AppleMusicClient::parseGenres(body));
-           });
+           },
+           force ? 0 : kGenresFreshSeconds);
 }
 
 void AppleMusicClient::fetchCategoryPlaylists(const QString& categoryId,
@@ -336,7 +354,7 @@ void AppleMusicClient::fetchCategoryPlaylists(const QString& categoryId,
   const QString path = QStringLiteral("/v1/catalog/%1/search?term=%2&types=playlists&limit=25")
                            .arg(sf, term);
   // Category pages are revisited often. A cached body paints the grid at
-  // once while the fresh response updates it in the background.
+  // once; only a body older than the freshness window is refreshed.
   const QString cacheKey = QStringLiteral("catplay:%1:%2").arg(sf, categoryId);
   asyncGet(path, cacheKey, [this, categoryId](const QByteArray& body, long status) {
     if (status < 200 || status >= 300) {
@@ -354,10 +372,10 @@ void AppleMusicClient::fetchCategoryPlaylists(const QString& categoryId,
       playlists.push_back(parseCollection(v.toObject()));
     }
     emit categoryPlaylistsLoaded(categoryId, playlists);
-  });
+  }, kCategoryFreshSeconds);
 }
 
-void AppleMusicClient::fetchLibraryRecentlyAdded() {
+void AppleMusicClient::fetchLibraryRecentlyAdded(bool force) {
   if (!tokens_->isSignedIn()) return;
   asyncGet(QStringLiteral("/v1/me/library/recently-added?limit=25"),
            QStringLiteral("lib:recent:") + accountCacheScope(tokens_),
@@ -372,10 +390,11 @@ void AppleMusicClient::fetchLibraryRecentlyAdded() {
                items.push_back(parseCollection(v.toObject()));
              }
              emit libraryRecentlyAddedLoaded(items);
-           });
+           },
+           force ? 0 : kLibraryFreshSeconds);
 }
 
-void AppleMusicClient::fetchLibraryAlbums() {
+void AppleMusicClient::fetchLibraryAlbums(bool force) {
   if (!tokens_->isSignedIn()) return;
   asyncGet(QStringLiteral("/v1/me/library/albums?limit=100"),
            QStringLiteral("lib:albums:") + accountCacheScope(tokens_),
@@ -390,10 +409,11 @@ void AppleMusicClient::fetchLibraryAlbums() {
                albums.push_back(parseCollection(v.toObject()));
              }
              emit libraryAlbumsLoaded(albums);
-           });
+           },
+           force ? 0 : kLibraryFreshSeconds);
 }
 
-void AppleMusicClient::fetchLibrarySongs() {
+void AppleMusicClient::fetchLibrarySongs(bool force) {
   if (!tokens_->isSignedIn()) return;
   asyncGet(QStringLiteral("/v1/me/library/songs?limit=100"),
            QStringLiteral("lib:songs:") + accountCacheScope(tokens_),
@@ -408,10 +428,11 @@ void AppleMusicClient::fetchLibrarySongs() {
                songs.push_back(parseTrack(v.toObject()));
              }
              emit librarySongsLoaded(songs);
-           });
+           },
+           force ? 0 : kLibraryFreshSeconds);
 }
 
-void AppleMusicClient::fetchLibraryPlaylists() {
+void AppleMusicClient::fetchLibraryPlaylists(bool force) {
   if (!tokens_->isSignedIn()) return;
   asyncGet(QStringLiteral("/v1/me/library/playlists?limit=100"),
            QStringLiteral("lib:playlists:") + accountCacheScope(tokens_),
@@ -426,7 +447,8 @@ void AppleMusicClient::fetchLibraryPlaylists() {
                playlists.push_back(parseCollection(v.toObject()));
              }
              emit libraryPlaylistsLoaded(playlists);
-           });
+           },
+           force ? 0 : kLibraryFreshSeconds);
 }
 
 void AppleMusicClient::fetchCollectionDetail(const QString& id, bool isPlaylist, bool isLibrary) {
@@ -450,7 +472,8 @@ void AppleMusicClient::fetchCollectionDetail(const QString& id, bool isPlaylist,
     if (!data.isEmpty()) {
       emit collectionDetailLoaded(parseCollection(data.at(0).toObject(), 640));
     }
-  });
+  }, isPlaylist ? kLibraryCollectionFreshSeconds
+                : (isLibrary ? kLibraryCollectionFreshSeconds : kCollectionFreshSeconds));
 }
 
 void AppleMusicClient::searchCatalog(const QString& term) {

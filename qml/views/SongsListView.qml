@@ -8,6 +8,12 @@ Item {
     id: root
     property var songs: app.librarySongs
 
+    // This page used to be built and its 100 songs fetched on every launch.
+    // Load it on first view instead; revisits are instant because the model
+    // and page stay alive.
+    Component.onCompleted: if (visible) app.ensureSongsLoaded()
+    onVisibleChanged: if (visible) app.ensureSongsLoaded()
+
     ListView {
         id: list
         anchors.fill: parent

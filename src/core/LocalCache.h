@@ -18,7 +18,11 @@ class LocalCache final {
 
   bool open();
   void put(const QString& key, const QString& jsonValue);
-  std::optional<QString> get(const QString& key, qint64 maxAgeSeconds = -1) const;
+  /// Returns the cached value and, when `ageSeconds` is given, how old it is.
+  /// `maxAgeSeconds` filters the result; a negative value disables the filter.
+  std::optional<QString> get(const QString& key,
+                             qint64 maxAgeSeconds = -1,
+                             qint64* ageSeconds = nullptr) const;
   void remove(const QString& key);
 
  private:
