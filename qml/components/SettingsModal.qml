@@ -536,7 +536,7 @@ Rectangle {
                                     anchors.fill: parent
                                     verticalAlignment: Text.AlignVCenter
                                     visible: discordIdInput.text === ""
-                                    text: "Discord Application ID (required)"
+                                    text: "Custom Application ID (optional)"
                                     color: Theme.textDim
                                     font.pixelSize: 13
                                 }
@@ -547,9 +547,9 @@ Rectangle {
                     Text {
                         Layout.fillWidth: true
                         text: app.discordClientId.trim() === ""
-                              ? "To connect, create your own Discord app at discord.com/developers/applications and enter its Application ID here."
-                              : "Status: " + app.discordStatus
-                        color: app.discordClientId.trim() === "" || app.discordStatus !== "Connected"
+                              ? ("Status: " + app.discordStatus + " (uses Orchard's built-in Discord app)")
+                              : ("Status: " + app.discordStatus)
+                        color: app.discordStatus !== "Connected"
                                ? Theme.textMuted : Theme.success
                         font.pixelSize: 13
                         wrapMode: Text.WordWrap

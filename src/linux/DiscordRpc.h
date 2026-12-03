@@ -15,6 +15,8 @@ class DiscordRpc final : public QObject {
   Q_OBJECT
 
  public:
+  inline static constexpr const char* kDefaultClientId = "1578008798839185529";
+
   explicit DiscordRpc(QObject* parent = nullptr);
   ~DiscordRpc() override;
 
@@ -50,7 +52,7 @@ class DiscordRpc final : public QObject {
   bool ready_ = false;
   QByteArray pendingActivity_;
   bool enabled_ = true;
-  QString clientId_;
+  QString clientId_ = QString::fromLatin1(kDefaultClientId);
   QString statusText_ = QStringLiteral("Ready");
   int nonce_ = 1;
 };

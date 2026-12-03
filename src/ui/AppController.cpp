@@ -473,7 +473,11 @@ AppController::~AppController() {
   cfg[QStringLiteral("bassBoost")] = player_->bassBoost();
   cfg[QStringLiteral("punchEnabled")] = player_->punchEnabled();
   cfg[QStringLiteral("discordEnabled")] = discord_->isEnabled();
-  cfg[QStringLiteral("discordClientId")] = discord_->clientId();
+  const QString customDiscordId = discord_->clientId();
+  cfg[QStringLiteral("discordClientId")] =
+      (customDiscordId == QLatin1String(DiscordRpc::kDefaultClientId))
+          ? QString()
+          : customDiscordId;
   cfg[QStringLiteral("vinylEnabled")] = vinylEnabled_;
   cfg[QStringLiteral("vinylDiscSize")] = vinylSize_;
   cfg[QStringLiteral("licenseVariant")] = player_->licenseVariantHint();
@@ -511,7 +515,10 @@ double AppController::bassBoost() const { return player_->bassBoost(); }
 bool AppController::punchEnabled() const { return player_->punchEnabled(); }
 QString AppController::qualityLabel() const { return player_->qualityLabel(); }
 bool AppController::discordEnabled() const { return discord_->isEnabled(); }
-QString AppController::discordClientId() const { return discord_->clientId(); }
+QString AppController::discordClientId() const {
+  const QString id = discord_->clientId();
+  return (id == QLatin1String(DiscordRpc::kDefaultClientId)) ? QString() : id;
+}
 QString AppController::discordStatus() const { return discord_->statusText(); }
 
 void AppController::setVolume(double v) {
@@ -551,7 +558,9 @@ void AppController::setDiscordEnabled(bool enabled) {
 }
 
 void AppController::setDiscordClientId(const QString& id) {
-  discord_->setClientId(id);
+  const QString trimmed = id.trimmed();
+  discord_->setClientId(trimmed.isEmpty() ? QString::fromLatin1(DiscordRpc::kDefaultClientId)
+                                          : trimmed);
   emit discordConfigChanged();
   syncDiscord();
 }

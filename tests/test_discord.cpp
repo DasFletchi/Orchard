@@ -65,6 +65,10 @@ int main(int argc, char** argv) {
 
   {
     orchard::DiscordRpc rpc;
+    check(rpc.clientId() == QLatin1String(orchard::DiscordRpc::kDefaultClientId),
+          "default Discord Application ID is preconfigured");
+    check(rpc.statusText() == QStringLiteral("Ready"),
+          "default state is Ready");
     rpc.setClientId(QStringLiteral("not-an-id"));
     check(rpc.statusText() == QStringLiteral("Invalid Application ID"),
           "invalid id is rejected immediately");

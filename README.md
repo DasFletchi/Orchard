@@ -36,7 +36,7 @@ Most desktop Apple Music options on Linux wrap a full Chromium/Electron web app 
 - **Native Widevine + PipeWire Playback** — In-process C++ Widevine CDM bridge (`libwidevinecdm.so` via `cdm::Host_11` / `ContentDecryptionModule_10`) and ISO-BMFF fMP4 decryptor feeding AAC frames straight into **GStreamer → PipeWire** (`pipewiresink`), with automatic 30s preview fallback if a track isn't licensed.
 - **Time-Synced Lyrics & Endless Stations** — Click-to-seek TTML synced lyrics, Apple's personal stations & Made-for-You mixes, queue management, and a floating **Mini-Player** (`Ctrl+M`).
 - **One-Shot Sign-In (`orchard-auth`)** — A tiny `QtWebEngine` helper runs *only* during Apple ID login to capture `media-user-token`, then exits immediately so zero browser processes stay in memory. A manual token option is also available under **Settings → Advanced**.
-- **Linux Desktop Integrations** — Native MPRIS2 (`org.mpris.MediaPlayer2.orchard` via `QtDBus`), hardware media keys, SQLite metadata cache, optional rotating vinyl player art, GStreamer Sound-FX (**Bass Boost** + **Punch** compressor/limiter), and optional **Discord Rich Presence**.
+- **Linux Desktop Integrations** — Native MPRIS2 (`org.mpris.MediaPlayer2.orchard` via `QtDBus`), hardware media keys, SQLite metadata cache, optional rotating vinyl player art, GStreamer Sound-FX (**Bass Boost** + **Punch** compressor/limiter), and out-of-the-box **Discord Rich Presence** (with optional custom Application ID override in Settings).
 
 ---
 
