@@ -4,7 +4,7 @@
 
 # Orchard
 
-**A fast, native Qt 6 / QML Apple Music desktop client for Linux — no Electron, no browser tab bloat.**
+**A fast, native Qt 6 / QML Apple Music desktop client for Linux (no electron)**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Qt 6](https://img.shields.io/badge/Qt-6%20%2F%20QML-41CD52.svg)](https://www.qt.io/)
