@@ -24,7 +24,7 @@ Flickable {
 
         Text {
             Layout.fillWidth: true
-            text: app.searchQuery === "" ? "Suche" : ("Ergebnisse für „" + app.searchQuery + "“")
+            text: app.searchQuery === "" ? "Search" : ("Results for \"" + app.searchQuery + "\"")
             color: Theme.text
             font.pixelSize: 22
             font.weight: Font.Bold
@@ -33,7 +33,7 @@ Flickable {
 
         Text {
             visible: app.searchQuery === "" && !app.searchLoading
-            text: "Titel, Alben oder Playlists suchen."
+            text: "Search for songs, albums, or playlists."
             color: Theme.textMuted
             font.pixelSize: 13
         }
@@ -49,13 +49,13 @@ Flickable {
 
         Text {
             visible: app.searchLoading
-            text: "Suche läuft…"
+            text: "Searching…"
             color: Theme.textMuted
             font.pixelSize: 13
         }
 
         CollectionShelf {
-            title: "Alben"
+            title: "Albums"
             collections: app.searchAlbums
             onCollectionOpened: (c) => root.collectionOpened(c)
             onCollectionPlayNow: (c) => root.collectionPlayNow(c)
@@ -75,7 +75,7 @@ Flickable {
             spacing: 8
 
             Text {
-                text: "Titel"
+                text: "Songs"
                 color: Theme.text
                 font.pixelSize: 15
                 font.weight: Font.DemiBold
@@ -108,7 +108,7 @@ Flickable {
             spacing: 10
 
             Text {
-                text: "Suche fehlgeschlagen."
+                text: "Search failed."
                 color: Theme.textMuted
                 font.pixelSize: 13
             }
@@ -126,7 +126,7 @@ Flickable {
                 Text {
                     id: searchRetryTxt
                     anchors.centerIn: parent
-                    text: "Erneut suchen"
+                    text: "Search again"
                     color: Theme.text
                     font.pixelSize: 13
                     font.weight: Font.Medium
@@ -151,7 +151,7 @@ Flickable {
             visible: app.searchQuery !== "" && !app.searchLoading && !app.searchError
                      && app.searchTracks.length === 0 && app.searchAlbums.length === 0
                      && app.searchPlaylists.length === 0
-            text: "Keine Treffer gefunden."
+            text: "No results found."
             color: Theme.textMuted
             font.pixelSize: 13
         }

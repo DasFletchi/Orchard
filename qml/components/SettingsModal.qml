@@ -94,7 +94,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Text {
                         Layout.fillWidth: true
-                        text: "Einstellungen"
+                        text: "Settings"
                         color: Theme.text
                         font.pixelSize: 18
                         font.weight: Font.Bold
@@ -114,7 +114,7 @@ Rectangle {
                     spacing: 8
 
                     Text {
-                        text: "Apple Music Konto"
+                        text: "Apple Music Account"
                         color: Theme.textMuted
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
@@ -126,7 +126,7 @@ Rectangle {
 
                         Text {
                             Layout.fillWidth: true
-                            text: app.signedIn ? "Angemeldet" : "Nicht angemeldet"
+                            text: app.signedIn ? "Signed in" : "Not signed in"
                             color: Theme.text
                             font.pixelSize: 13
                         }
@@ -147,7 +147,7 @@ Rectangle {
                             Text {
                                 id: authBtnTxt
                                 anchors.centerIn: parent
-                                text: app.signedIn ? "Abmelden" : "Anmelden"
+                                text: app.signedIn ? "Sign Out" : "Sign In"
                                 color: Theme.text
                                 font.pixelSize: 13
                                 font.weight: Font.Medium
@@ -191,7 +191,7 @@ Rectangle {
 
                         Text {
                             Layout.fillWidth: true
-                            text: "Erweitert"
+                            text: "Advanced"
                             color: Theme.text
                             font.pixelSize: 13
                             font.weight: Font.Medium
@@ -212,7 +212,7 @@ Rectangle {
 
                         Text {
                             Layout.fillWidth: true
-                            text: "Manueller Music-Token. Nur nötig, wenn die Anmeldung nicht funktioniert; den Wert liefert music.apple.com in den Entwicklertools (Netzwerk → media-user-token)."
+                            text: "Manual music token. Only needed if sign-in fails; copy the media-user-token cookie/header from music.apple.com DevTools (Network → media-user-token)."
                             color: Theme.textMuted
                             font.pixelSize: 13
                             wrapMode: Text.WordWrap
@@ -249,7 +249,7 @@ Rectangle {
                                         anchors.fill: parent
                                         verticalAlignment: Text.AlignVCenter
                                         visible: tokenInput.text === ""
-                                        text: "Music-Token einfügen…"
+                                        text: "Paste music token…"
                                         color: Theme.textDim
                                         font.pixelSize: 13
                                     }
@@ -268,7 +268,7 @@ Rectangle {
 
                                 Text {
                                     anchors.centerIn: parent
-                                    text: "Setzen"
+                                    text: "Save"
                                     color: Theme.text
                                     font.pixelSize: 13
                                 }
@@ -306,7 +306,7 @@ Rectangle {
                         font.pixelSize: 13
                     }
                     Text {
-                        text: app.hasWidevine ? "Bereit" : "Widevine fehlt"
+                        text: app.hasWidevine ? "Ready" : "Widevine missing"
                         color: app.hasWidevine ? Theme.success : Theme.warning
                         font.pixelSize: 13
                         font.weight: Font.Medium
@@ -344,7 +344,7 @@ Rectangle {
                                           ? Theme.accent : Theme.border
                             Text {
                                 anchors.centerIn: parent
-                                text: "Krank"
+                                text: "Max"
                                 color: app.bassBoost >= 0.99 && app.punchEnabled
                                        ? Theme.bg : Theme.textMuted
                                 font.pixelSize: 12
@@ -412,7 +412,7 @@ Rectangle {
                                 font.weight: Font.Medium
                             }
                             Text {
-                                text: "Kompressor für dichtere Drums und Transienten"
+                                text: "Compressor for tighter drums and transients"
                                 color: Theme.textMuted
                                 font.pixelSize: 13
                                 wrapMode: Text.WordWrap
@@ -429,7 +429,7 @@ Rectangle {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "Mehr Tiefe, mehr Druck. Headroom und ein Limiter fangen Spitzen ab."
+                        text: "More depth, more punch. Headroom and a limiter catch peaks."
                         color: Theme.textDim
                         font.pixelSize: 13
                         wrapMode: Text.WordWrap
@@ -438,7 +438,7 @@ Rectangle {
                     Text {
                         Layout.fillWidth: true
                         visible: !app.soundFxAvailable && !app.soundFxProbing
-                        text: "Sound-FX nicht verfügbar: gst-plugins-good (equalizer, audiodynamic, replaygain) fehlt."
+                        text: "Sound-FX unavailable: gst-plugins-good (equalizer, audiodynamic, replaygain) is missing."
                         color: Theme.warning
                         font.pixelSize: 13
                         wrapMode: Text.WordWrap
@@ -456,7 +456,7 @@ Rectangle {
                         Layout.fillWidth: true
                         Text {
                             Layout.fillWidth: true
-                            text: "Schallplatte im Player"
+                            text: "Vinyl disc in player"
                             color: Theme.text
                             font.pixelSize: 13
                             font.weight: Font.Medium
@@ -472,7 +472,7 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: 10
                         Text {
-                            text: "Größe " + app.vinylSize + " px"
+                            text: "Size " + app.vinylSize + " px"
                             color: Theme.textMuted
                             font.pixelSize: 13
                             font.features: ({ "tnum": 1 })
@@ -536,7 +536,7 @@ Rectangle {
                                     anchors.fill: parent
                                     verticalAlignment: Text.AlignVCenter
                                     visible: discordIdInput.text === ""
-                                    text: "Discord Application-ID (erforderlich)"
+                                    text: "Discord Application ID (required)"
                                     color: Theme.textDim
                                     font.pixelSize: 13
                                 }
@@ -547,9 +547,9 @@ Rectangle {
                     Text {
                         Layout.fillWidth: true
                         text: app.discordClientId.trim() === ""
-                              ? "Zum Verbinden eine eigene Discord-App unter discord.com/developers/applications anlegen und deren Application-ID hier eintragen."
+                              ? "To connect, create your own Discord app at discord.com/developers/applications and enter its Application ID here."
                               : "Status: " + app.discordStatus
-                        color: app.discordClientId.trim() === "" || app.discordStatus !== "Verbunden"
+                        color: app.discordClientId.trim() === "" || app.discordStatus !== "Connected"
                                ? Theme.textMuted : Theme.success
                         font.pixelSize: 13
                         wrapMode: Text.WordWrap

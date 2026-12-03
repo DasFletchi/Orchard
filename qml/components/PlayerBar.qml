@@ -112,7 +112,7 @@ Rectangle {
 
                 Text {
                     Layout.fillWidth: true
-                    text: app.hasActiveTrack ? (app.currentTrack.title || "") : "Bereit"
+                    text: app.hasActiveTrack ? (app.currentTrack.title || "") : "Ready"
                     color: Theme.text
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
@@ -122,7 +122,7 @@ Rectangle {
                     Layout.fillWidth: true
                     text: app.hasActiveTrack
                           ? (app.currentTrack.artist || "")
-                          : (app.hasWidevine ? "Wiedergabe bereit" : "Nur Vorschau (Widevine fehlt)")
+                          : (app.hasWidevine ? "Ready to play" : "Preview only (Widevine missing)")
                     color: Theme.textMuted
                     font.pixelSize: 13
                     elide: Text.ElideRight
@@ -340,7 +340,7 @@ Rectangle {
             }
             Text {
                 Layout.fillWidth: true
-                text: app.hasActiveTrack ? (app.currentTrack.artist || "") : "Bereit"
+                text: app.hasActiveTrack ? (app.currentTrack.artist || "") : "Ready"
                 color: Theme.textMuted
                 font.pixelSize: 11
                 elide: Text.ElideRight

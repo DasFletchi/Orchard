@@ -44,11 +44,11 @@ void DiscordRpc::setEnabled(bool enabled) {
   if (!enabled_) {
     clearActivity();
     disconnectSocket();
-    setStatus(QStringLiteral("Aus"));
+    setStatus(QStringLiteral("Off"));
   } else {
     // A previous connection may have died while the switch was off.
     disconnectSocket();
-    setStatus(QStringLiteral("Bereit"));
+    setStatus(QStringLiteral("Ready"));
   }
 }
 
@@ -58,11 +58,11 @@ void DiscordRpc::setClientId(const QString& clientId) {
   clientId_ = trimmed;
   disconnectSocket();
   if (clientId_.isEmpty()) {
-    setStatus(QStringLiteral("Application-ID fehlt"));
+    setStatus(QStringLiteral("Missing Application ID"));
   } else if (!looksLikeClientId(clientId_)) {
-    setStatus(QStringLiteral("Application-ID ungültig"));
+    setStatus(QStringLiteral("Invalid Application ID"));
   } else {
-    setStatus(QStringLiteral("Bereit"));
+    setStatus(QStringLiteral("Ready"));
   }
 }
 
@@ -161,20 +161,20 @@ void DiscordRpc::onSocketReadable() {
     if (opcode == 2 || message.contains(QStringLiteral("code")) ||
         message.value(QStringLiteral("evt")).toString() == QStringLiteral("ERROR")) {
       disconnectSocket();
-      setStatus(QStringLiteral("Application-ID abgelehnt"));
+      setStatus(QStringLiteral("Application ID rejected"));
       return;
     }
     if (opcode == 1 &&
         message.value(QStringLiteral("evt")).toString() == QStringLiteral("READY")) {
       ready_ = true;
-      setStatus(QStringLiteral("Verbunden"));
+      setStatus(QStringLiteral("Connected"));
       // Discord ignores SET_ACTIVITY sent before READY. Flush the latest
       // activity now, after the handshake has actually been accepted.
       if (!pendingActivity_.isEmpty()) {
         const QByteArray activity = pendingActivity_;
         pendingActivity_.clear();
         if (!sendFrame(1, activity)) {
-          setStatus(QStringLiteral("Discord nicht erreichbar"));
+          setStatus(QStringLiteral("Discord unreachable"));
           return;
         }
       }
@@ -184,15 +184,15 @@ void DiscordRpc::onSocketReadable() {
 
 bool DiscordRpc::ensureConnected() {
   if (!enabled_) {
-    setStatus(QStringLiteral("Aus"));
+    setStatus(QStringLiteral("Off"));
     return false;
   }
   if (clientId_.isEmpty()) {
-    setStatus(QStringLiteral("Application-ID fehlt"));
+    setStatus(QStringLiteral("Missing Application ID"));
     return false;
   }
   if (!looksLikeClientId(clientId_)) {
-    setStatus(QStringLiteral("Application-ID ungültig"));
+    setStatus(QStringLiteral("Invalid Application ID"));
     return false;
   }
   if (fd_ >= 0 && handshaken_) return true;
@@ -224,7 +224,7 @@ bool DiscordRpc::ensureConnected() {
   }
 
   if (fd_ < 0) {
-    setStatus(QStringLiteral("Discord nicht erreichbar"));
+    setStatus(QStringLiteral("Discord unreachable"));
     return false;
   }
 
@@ -232,7 +232,7 @@ bool DiscordRpc::ensureConnected() {
   hs[QStringLiteral("v")] = 1;
   hs[QStringLiteral("client_id")] = clientId_;
   if (!sendFrame(0, QJsonDocument(hs).toJson(QJsonDocument::Compact))) {
-    setStatus(QStringLiteral("Discord nicht erreichbar"));
+    setStatus(QStringLiteral("Discord unreachable"));
     return false;
   }
 
@@ -242,7 +242,7 @@ bool DiscordRpc::ensureConnected() {
   connect(notifier_, &QSocketNotifier::activated, this, &DiscordRpc::onSocketReadable);
   handshaken_ = true;
   ready_ = false;
-  setStatus(QStringLiteral("Verbinde…"));
+  setStatus(QStringLiteral("Connecting…"));
   return true;
 }
 
@@ -254,12 +254,12 @@ void DiscordRpc::updateListening(const QString& title,
                                  qint64 durationMs,
                                  bool playing) {
   if (!enabled_) {
-    setStatus(QStringLiteral("Aus"));
+    setStatus(QStringLiteral("Off"));
     clearActivity();
     return;
   }
   if (clientId_.isEmpty()) {
-    setStatus(QStringLiteral("Application-ID fehlt"));
+    setStatus(QStringLiteral("Missing Application ID"));
     clearActivity();
     return;
   }
@@ -308,7 +308,7 @@ void DiscordRpc::updateListening(const QString& title,
     return;
   }
   if (!sendFrame(1, frame)) {
-    setStatus(QStringLiteral("Discord nicht erreichbar"));
+    setStatus(QStringLiteral("Discord unreachable"));
   }
 }
 

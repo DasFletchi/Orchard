@@ -1,32 +1,137 @@
+<div align="center">
+
+<img src="packaging/orchard.svg" alt="Orchard icon" width="84" />
+
 # Orchard
 
-Fast, native Qt 6 / QML Apple Music client for Arch Linux and KDE Plasma Wayland.
+**A fast, native Qt 6 / QML Apple Music desktop client for Linux — no Electron, no browser tab bloat.**
 
-## Architecture
-- **UI:** Custom Qt Quick (QML) design system (`QtQuick` + `QtQuick.Shapes`, `Basic` style) with zero Chromium/Electron UI overhead and zero default QtWidgets styling.
-- **Responsive Layouts:** Adapts cleanly from 1/8-screen tiling (`< 560 px`, compact top strip + bottom hairline scrubber) and 1/4-screen (`560–919 px`, icon rail + overlay drawer) up to wide desktop and **Fullscreen Enjoy Mode**.
-- **Audio & DRM:** In-process C++ Widevine CDM bridge (`libwidevinecdm.so` via `cdm::Host_11` / `ContentDecryptionModule_10`) + ISO-BMFF fMP4 decryptor feeding AAC frames straight into **GStreamer → PipeWire** (`pipewiresink`).
-- **One-Shot Login (`orchard-auth`):** Separate tiny `QtWebEngineWidgets` helper launched only during Apple ID sign-in to capture `media-user-token`, then exits immediately so zero browser processes remain in memory.
-- **Linux Integrations:** Native KDE Plasma MPRIS2 (`org.mpris.MediaPlayer2.orchard` over `QtDBus`), hardware media keys, SQLite metadata cache, time-synced TTML lyrics, floating Mini-Player (`Ctrl+M`), and optional Discord Rich Presence.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Qt 6](https://img.shields.io/badge/Qt-6%20%2F%20QML-41CD52.svg)](https://www.qt.io/)
+[![Platform: Linux](https://img.shields.io/badge/Platform-Linux%20(Wayland%20%2F%20X11)-FCC624.svg)](https://github.com/DasFletchi/Orchard/releases)
+[![Release](https://img.shields.io/github/v/release/DasFletchi/Orchard?label=Download%20AppImage&color=fa2d48)](https://github.com/DasFletchi/Orchard/releases/latest)
 
-## Build on Arch / CachyOS
+</div>
+
+---
+
+> [!NOTE]
+> ### Project Disclaimer
+> **I did not write this app by hand.** Orchard was built using AI coding tools as a **casual side hobby project over a few evenings** alongside my main work on [**FLUX**](https://github.com/DasFletchi/FLUX), simply because there wasn't really a great, lightweight, native Apple Music client for Linux.
+>
+> I'm genuinely happy with how it turned out and use it daily as my own personal music player — so I decided to clean it up and share it publicly in case anyone else on Linux wants a snappy native Apple Music client too. Expect occasional quirks, and feel free to fork or open PRs!
+>
+> *Orchard is an unofficial third-party client and is not affiliated with or endorsed by Apple Inc. Full-track playback requires an active Apple Music subscription and a locally installed Widevine CDM library (`libwidevinecdm.so`).*
+
+---
+
+## Why Orchard?
+
+Most desktop Apple Music options on Linux wrap a full Chromium/Electron web app or leave you living inside a browser tab. **Orchard** is a native **C++20 + Qt Quick (QML)** application that streams directly through **GStreamer → PipeWire**, keeps idle RAM and CPU low, and integrates cleanly with KDE Plasma and tiling/Wayland desktops.
+
+### Key Features
+
+- **Native Qt 6 / QML UI** — Custom dark design system (`QtQuick` + `QtQuick.Shapes`, `Basic` style) with compiled QML bytecode, virtualized grids, and zero Electron/Chromium UI overhead.
+- **Responsive from 1/8-Screen Tiling to Fullscreen** — Adapts seamlessly from compact tiling strips (`< 560 px`), rail + overlay drawers (`560–919 px`), and wide desktop layouts up to **Enjoy Mode** (`Ctrl+E`) with cover-tinted ambient backdrop and large lyrics.
+- **Native Widevine + PipeWire Playback** — In-process C++ Widevine CDM bridge (`libwidevinecdm.so` via `cdm::Host_11` / `ContentDecryptionModule_10`) and ISO-BMFF fMP4 decryptor feeding AAC frames straight into **GStreamer → PipeWire** (`pipewiresink`), with automatic 30s preview fallback if a track isn't licensed.
+- **Time-Synced Lyrics & Endless Stations** — Click-to-seek TTML synced lyrics, Apple's personal stations & Made-for-You mixes, queue management, and a floating **Mini-Player** (`Ctrl+M`).
+- **One-Shot Sign-In (`orchard-auth`)** — A tiny `QtWebEngine` helper runs *only* during Apple ID login to capture `media-user-token`, then exits immediately so zero browser processes stay in memory. A manual token option is also available under **Settings → Advanced**.
+- **Linux Desktop Integrations** — Native MPRIS2 (`org.mpris.MediaPlayer2.orchard` via `QtDBus`), hardware media keys, SQLite metadata cache, optional rotating vinyl player art, GStreamer Sound-FX (**Bass Boost** + **Punch** compressor/limiter), and optional **Discord Rich Presence**.
+
+---
+
+## Download & Install
+
+### Option 1: AppImage (Recommended — Any Distro)
+
+Grab the latest build from [**GitHub Releases**](https://github.com/DasFletchi/Orchard/releases/latest):
+
+| Build | Auth Method | Size |
+| --- | --- | --- |
+| **`Orchard-x86_64.AppImage`** | Includes `orchard-auth` (embedded Apple sign-in window) | Full |
+| **`Orchard-x86_64-slim.AppImage`** | Manual token paste via **Settings → Advanced** (no QtWebEngine) | ~1/3 size |
+
 ```bash
+chmod +x Orchard-x86_64.AppImage
+./Orchard-x86_64.AppImage
+```
+
+**Host runtime requirements:** GStreamer (with good/bad plugins for AAC & Sound-FX) and `fuse2` (for AppImage execution):
+
+```bash
+# Arch Linux / CachyOS
+sudo pacman -S gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad fuse2
+
+# Debian / Ubuntu
+sudo apt install libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad libfuse2
+```
+
+### Option 2: Arch Linux / CachyOS (`PKGBUILD`)
+
+A native Arch package definition is included in [`packaging/PKGBUILD`](packaging/PKGBUILD):
+
+```bash
+git clone https://github.com/DasFletchi/Orchard.git
+cd Orchard
+makepkg -si -p packaging/PKGBUILD
+```
+
+### Option 3: Build from Source
+
+Dependencies: Qt 6 (`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-webengine`, `qt6-tools`), `gstreamer`, `gst-plugins-base`, `gst-plugins-good`, `gst-plugins-bad`, `gst-plugin-pipewire`, `libcurl`, `sqlite3`.
+
+```bash
+git clone https://github.com/DasFletchi/Orchard.git
+cd Orchard
 mkdir -p build && cd build
 qmake6 ../Orchard.pro
 make -j"$(nproc)"
 ```
 
-Binaries are written to `build/bin/orchard` and `build/bin/orchard-auth`. A native Arch package definition is included in `packaging/PKGBUILD`.
+Binaries are written to `build/bin/orchard` and `build/bin/orchard-auth`.
 
-## AppImage
-`packaging/appimage.sh <appdir> <runtime> [output]` refreshes the binaries and icons, prunes what Qt's deployer copied but the app never loads (`packaging/slim-appdir.sh`) and packs the image. Two variants:
+Run the unit tests:
 
-- **`Orchard-x86_64.AppImage`** bundles QtWebEngine, so **Anmelden** opens Apple's login page in the one-shot helper. This is the default with embedded login.
-- **`Orchard-x86_64-slim.AppImage`** (built with `ORCHARD_SLIM_APPIMAGE=1`) drops QtWebEngine and `orchard-auth`, which makes it about a third of the size. Sign in by pasting the Music-Token under **Einstellungen → Erweitert** instead.
+```bash
+./tests/run_tests.sh
+```
 
-Both need GStreamer (and fuse2 for the AppImage runtime) from the distribution; on Arch: `pacman -S gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad fuse2`.
+---
+
+## Widevine CDM Setup (Full-Track Playback)
+
+Orchard does **not** bundle proprietary Widevine binaries. Without `libwidevinecdm.so`, Orchard still lets you browse and play 30-second track previews.
+
+To enable full-track playback, Orchard automatically searches for `libwidevinecdm.so` in:
+
+- `~/.local/share/Orchard/WidevineCdm/`
+- `~/.config/google-chrome/WidevineCdm/`
+- `~/.config/BraveSoftware/Brave-Browser/WidevineCdm/`
+- `~/.config/chromium/WidevineCdm/`
+- `/opt/google/chrome/WidevineCdm/`
+- `/usr/lib/chromium/WidevineCdm/`
+- `/opt/brave-bin/WidevineCdm/`
+
+If you already use Chrome or Brave on Linux, Widevine is typically detected automatically. Otherwise, place your `libwidevinecdm.so` inside `~/.local/share/Orchard/WidevineCdm/`.
+
+---
+
+## Packaging AppImages
+
+[`packaging/appimage.sh`](packaging/appimage.sh) refreshes the binaries and icons inside a deployed Qt AppDir, strips unused Qt plugins/styles via [`packaging/slim-appdir.sh`](packaging/slim-appdir.sh), and packs the image:
+
+```bash
+# Full AppImage (with orchard-auth)
+packaging/appimage.sh <appdir> <runtime-file> Orchard-x86_64.AppImage
+
+# Slim AppImage (without QtWebEngine / orchard-auth)
+ORCHARD_SLIM_APPIMAGE=1 packaging/appimage.sh <appdir> <runtime-file> Orchard-x86_64-slim.AppImage
+```
+
+---
 
 ## Keyboard Shortcuts
+
 | Shortcut | Action |
 | --- | --- |
 | `Space` | Play / Pause |
@@ -37,3 +142,9 @@ Both need GStreamer (and fuse2 for the AppImage runtime) from the distribution; 
 | `Ctrl+M` | Toggle Mini-Player |
 | `F11` | Toggle Fullscreen |
 | `Esc` | Exit modal / Enjoy Mode / drawer |
+
+---
+
+## License
+
+Orchard is licensed under the [MIT License](LICENSE). Third-party Chromium CDM headers in [`third_party/cdm/`](third_party/cdm/) remain under their respective [BSD-style license](third_party/cdm/LICENSE).

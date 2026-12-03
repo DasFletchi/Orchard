@@ -52,7 +52,7 @@ Rectangle {
 
         Text {
             width: parent.width
-            text: "Kategorie"
+            text: "Category"
             color: "#D9D2D8"
             font.pixelSize: 10
             font.weight: Font.Medium

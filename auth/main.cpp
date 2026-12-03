@@ -79,7 +79,7 @@ class AuthWebPage final : public QWebEnginePage {
   QWebEnginePage* createWindow(WebWindowType /*type*/) override {
     auto* popup = new QWebEngineView();
     popup->setAttribute(Qt::WA_DeleteOnClose);
-    popup->setWindowTitle(QStringLiteral("Apple Music — Anmeldung"));
+    popup->setWindowTitle(QStringLiteral("Apple Music — Sign In"));
     popup->resize(520, 700);
     configureWebSettings(popup->settings());
 
@@ -102,10 +102,10 @@ QString buildMinimalAuthHtml(const QString& developerToken) {
   escapedTok.replace(QLatin1Char('"'), QStringLiteral("\\\""));
 
   return QStringLiteral(R"HTML(<!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Orchard — Apple Music Anmeldung</title>
+  <title>Orchard — Apple Music Sign In</title>
   <style>
     html, body {
       margin: 0; padding: 0; height: 100%;
@@ -133,12 +133,12 @@ QString buildMinimalAuthHtml(const QString& developerToken) {
 </head>
 <body>
   <div class="card">
-    <h1>Mit Apple Music anmelden</h1>
-    <p>Melde dich im Apple-Fenster mit deinem Apple Account an. Dieses Fenster schließt sich danach automatisch.</p>
-    <button id="btn" onclick="startAuth()">Apple-Anmeldefenster öffnen</button>
-    <div id="status">Initialisiere MusicKit…</div>
+    <h1>Sign in to Apple Music</h1>
+    <p>Sign in with your Apple Account in the Apple window. This window will close automatically afterward.</p>
+    <button id="btn" onclick="startAuth()">Open Apple Sign-In Window</button>
+    <div id="status">Initializing MusicKit…</div>
     <div id="fallback">
-      <a id="fallbackLink" href="https://music.apple.com/">Direkt auf music.apple.com anmelden</a>
+      <a id="fallbackLink" href="https://music.apple.com/">Sign in directly on music.apple.com</a>
     </div>
   </div>
   <script>
@@ -148,7 +148,7 @@ QString buildMinimalAuthHtml(const QString& developerToken) {
     async function initMk() {
       const st = document.getElementById("status");
       if (!window.MusicKit) {
-        st.textContent = "Warte auf Apple MusicKit…";
+        st.textContent = "Waiting for Apple MusicKit…";
         setTimeout(initMk, 250);
         return;
       }
@@ -161,13 +161,13 @@ QString buildMinimalAuthHtml(const QString& developerToken) {
         const existing = MusicKit.getInstance().musicUserToken;
         if (existing) {
           console.log("ORCHARD_TOKEN:" + existing);
-          st.textContent = "Token gefunden — verbinde…";
+          st.textContent = "Token found — connecting…";
           return;
         }
-        st.textContent = "Öffne Apple-Login…";
+        st.textContent = "Opening Apple login…";
         startAuth();
       } catch (e) {
-        st.textContent = "Fehler beim Laden von MusicKit: " + (e && e.message ? e.message : e);
+        st.textContent = "Failed to load MusicKit: " + (e && e.message ? e.message : e);
         document.getElementById("fallback").style.display = "block";
       }
     }
@@ -176,16 +176,16 @@ QString buildMinimalAuthHtml(const QString& developerToken) {
       const st = document.getElementById("status");
       if (!mkReady) return;
       try {
-        st.textContent = "Warte auf Anmeldung im Apple-Fenster…";
+        st.textContent = "Waiting for sign-in in the Apple window…";
         const token = await MusicKit.getInstance().authorize();
         if (token) {
           console.log("ORCHARD_TOKEN:" + token);
-          st.textContent = "Angemeldet!";
+          st.textContent = "Signed in!";
         } else {
-          st.textContent = "Kein Token erhalten — bitte erneut versuchen.";
+          st.textContent = "No token received — please try again.";
         }
       } catch (e) {
-        st.textContent = "Anmeldung abgebrochen oder fehlgeschlagen — klicke oben zum Wiederholen.";
+        st.textContent = "Sign-in cancelled or failed — click above to retry.";
       }
     }
 
@@ -194,8 +194,8 @@ QString buildMinimalAuthHtml(const QString& developerToken) {
       if (fallback.style.display === "block") return;
       fallback.style.display = "block";
       const st = document.getElementById("status");
-      if (!st.textContent.includes("Angemeldet")) {
-        st.textContent = "Falls das Apple-Fenster leer bleibt, nutze den direkten Login-Link unten.";
+      if (!st.textContent.includes("Signed in")) {
+        st.textContent = "If the Apple window stays blank, use the direct sign-in link below.";
       }
     }
 
@@ -239,7 +239,7 @@ int main(int argc, char* argv[]) {
   configureWebSettings(profile->settings());
 
   auto* window = new QMainWindow();
-  window->setWindowTitle(QStringLiteral("Apple Music Anmeldung"));
+  window->setWindowTitle(QStringLiteral("Apple Music Sign In"));
   window->resize(460, 340);
 
   bool captured = false;
@@ -256,7 +256,7 @@ int main(int argc, char* argv[]) {
   view->setPage(page);
 
   window->setCentralWidget(view);
-  window->statusBar()->showMessage(QStringLiteral("Schließt automatisch nach der Anmeldung."));
+  window->statusBar()->showMessage(QStringLiteral("Closes automatically after sign-in."));
 
   QObject::connect(profile->cookieStore(), &QWebEngineCookieStore::cookieAdded, &app,
                    [&](const QNetworkCookie& cookie) {

@@ -331,7 +331,7 @@ Window {
                                             anchors.fill: parent
                                             verticalAlignment: Text.AlignVCenter
                                             visible: searchBox.text === ""
-                                            text: win.isTiny ? "Suchen…" : "Titel, Alben, Playlists suchen… (Ctrl+K)"
+                                            text: win.isTiny ? "Search…" : "Search songs, albums, playlists… (Ctrl+K)"
                                             color: Theme.textDim
                                             font.pixelSize: 13
                                             elide: Text.ElideRight
@@ -407,9 +407,9 @@ Window {
 
                             Repeater {
                                 model: [
-                                    { id: "library", label: "Mediathek" },
-                                    { id: "songs", label: "Titel" },
-                                    { id: "discover", label: "Entdecken" }
+                                    { id: "library", label: "Library" },
+                                    { id: "songs", label: "Songs" },
+                                    { id: "discover", label: "Discover" }
                                 ]
                                 delegate: Rectangle {
                                     id: tabItem
@@ -466,13 +466,13 @@ Window {
                         CollectionGridView {
                             anchors.fill: parent
                             visible: win.currentPage === "library"
-                            heading: "Zuletzt hinzugefügt"
-                            subheading: app.signedIn ? (app.libraryAlbums.length + " Alben") : ""
+                            heading: "Recently Added"
+                            subheading: app.signedIn ? (app.libraryAlbums.length + " albums") : ""
                             collections: app.recentLibrary.length > 0 ? app.recentLibrary : app.libraryAlbums
                             showAuthBanner: true
                             loading: app.libraryLoading
                             loadError: app.libraryError
-                            emptyText: app.signedIn ? "Noch nichts in deiner Mediathek." : ""
+                            emptyText: app.signedIn ? "Nothing in your library yet." : ""
                             onRetryRequested: app.refreshAll()
                             onCollectionOpened: (c) => win.openCollectionItem(c)
                             onCollectionPlayNow: (c) => win.openCollectionItem(c)
@@ -508,13 +508,13 @@ Window {
                             focus: visible
                             source: "views/CollectionGridView.qml"
                             onLoaded: {
-                                item.heading = Qt.binding(function() { return app.activeCategory.name || "Kategorie" })
+                                item.heading = Qt.binding(function() { return app.activeCategory.name || "Category" })
                                 item.subheading = "Playlists"
                                 item.collections = Qt.binding(function() { return app.categoryPlaylists })
                                 item.loading = Qt.binding(function() { return app.categoryLoading })
                                 item.loadError = Qt.binding(function() { return app.categoryError })
-                                item.loadErrorText = "Playlists konnten nicht geladen werden."
-                                item.emptyText = "Keine Playlists in dieser Kategorie."
+                                item.loadErrorText = "Failed to load playlists."
+                                item.emptyText = "No playlists in this category."
                                 item.retryRequested.connect(function() { app.openCategory(app.activeCategory) })
                                 item.collectionOpened.connect(function(c) { win.openCollectionItem(c) })
                                 item.collectionPlayNow.connect(function(c) { win.openCollectionItem(c) })
@@ -586,7 +586,7 @@ Window {
                                     Text {
                                         id: lyrHdr
                                         anchors.centerIn: parent
-                                        text: "Songtext"
+                                        text: "Lyrics"
                                         color: win.drawerTab === "lyrics" || lyricsTab.activeFocus ? Theme.text : Theme.textMuted
                                         font.pixelSize: 13
                                         font.weight: Font.Medium
@@ -615,7 +615,7 @@ Window {
                                     Text {
                                         id: queHdr
                                         anchors.centerIn: parent
-                                        text: "Warteschlange"
+                                        text: "Queue"
                                         color: win.drawerTab === "queue" || queueTab.activeFocus ? Theme.text : Theme.textMuted
                                         font.pixelSize: 13
                                         font.weight: Font.Medium
@@ -687,7 +687,7 @@ Window {
                             spacing: 6
                             Text {
                                 Layout.fillWidth: true
-                                text: win.drawerTab === "lyrics" ? "Songtext" : "Warteschlange"
+                                text: win.drawerTab === "lyrics" ? "Lyrics" : "Queue"
                                 color: Theme.text
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold

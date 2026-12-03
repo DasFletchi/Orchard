@@ -68,7 +68,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         text: root.collection.error === true
-                              ? "Album nicht verfügbar"
+                              ? "Album unavailable"
                               : (root.collection.title || "")
                         color: root.collection.error === true ? Theme.danger : Theme.text
                         font.pixelSize: root.narrow ? 18 : 22
@@ -118,7 +118,7 @@ Item {
                                 }
                                 Text {
                                     id: playLbl
-                                    text: "Abspielen"
+                                    text: "Play"
                                     color: Theme.text
                                     font.pixelSize: 13
                                     font.weight: Font.DemiBold
@@ -164,7 +164,7 @@ Item {
                             Text {
                                 id: shufLbl
                                 anchors.centerIn: parent
-                                text: "Zufällig"
+                                text: "Shuffle"
                                 color: Theme.text
                                 font.pixelSize: 13
                                 font.weight: Font.Medium
@@ -220,7 +220,7 @@ Item {
         visible: root.loading
 
         Text {
-            text: "Album wird geladen…"
+            text: "Loading album…"
             color: Theme.textMuted
             font.pixelSize: 13
         }
@@ -269,7 +269,7 @@ Item {
         Text {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
-            text: "Album konnte nicht geladen werden."
+            text: "Failed to load album."
             color: Theme.textMuted
             font.pixelSize: 13
             wrapMode: Text.WordWrap
@@ -289,7 +289,7 @@ Item {
             Text {
                 id: retryTxt
                 anchors.centerIn: parent
-                text: "Erneut versuchen"
+                text: "Retry"
                 color: Theme.text
                 font.pixelSize: 13
                 font.weight: Font.Medium

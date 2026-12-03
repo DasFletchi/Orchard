@@ -51,7 +51,7 @@ QVariantMap stationToMap(const StationItem& s) {
       {QStringLiteral("catalogId"), s.id},
       {QStringLiteral("isLibrary"), false},
       {QStringLiteral("title"), s.title},
-      {QStringLiteral("subtitle"), QStringLiteral("Sender")},
+      {QStringLiteral("subtitle"), QStringLiteral("Station")},
       {QStringLiteral("artworkUrl"), s.artworkUrl},
       {QStringLiteral("artworkSmallUrl"), s.artworkSmallUrl},
       {QStringLiteral("bgColor"), s.bgColorHex},
@@ -258,12 +258,12 @@ AppController::AppController(QObject* parent)
             stationWaitForTracks_ = false;
             if (queue_.isEmpty()) {
               endStation();
-              showStatus(QStringLiteral("Dieser Sender liefert gerade keine Titel."));
+              showStatus(QStringLiteral("This station currently has no tracks."));
             } else if (added > 0) {
               startQueueIndex(std::max(0, queueIndex_ + 1));
             } else {
               // Nothing playable in the slice: say so instead of stopping mute.
-              showStatus(QStringLiteral("Der Sender liefert gerade keine weiteren Titel."));
+              showStatus(QStringLiteral("This station currently has no more tracks."));
             }
           });
 
@@ -273,9 +273,9 @@ AppController::AppController(QObject* parent)
     stationWaitForTracks_ = false;
     if (queue_.isEmpty()) {
       endStation();
-      showStatus(QStringLiteral("Sender konnte nicht geladen werden."));
+      showStatus(QStringLiteral("Failed to load station."));
     } else {
-      showStatus(QStringLiteral("Sender liefert gerade keine weiteren Titel."));
+      showStatus(QStringLiteral("This station currently has no more tracks."));
     }
   });
 
@@ -399,7 +399,7 @@ AppController::AppController(QObject* parent)
     if (!sessionRecoveryAttempted_) {
       sessionRecoveryAttempted_ = true;
       sessionRecoveryInFlight_ = true;
-      showStatus(QStringLiteral("Apple-Sitzung wird erneuert…"));
+      showStatus(QStringLiteral("Refreshing Apple session…"));
       tokens_->refreshDeveloperTokenAsync(true);
       return;
     }
@@ -407,7 +407,7 @@ AppController::AppController(QObject* parent)
     if (tokens_->isSignedIn()) {
       signOut();
     }
-    showStatus(QStringLiteral("Apple-Sitzung abgelaufen, bitte neu anmelden."));
+    showStatus(QStringLiteral("Apple session expired, please sign in again."));
   });
   connect(api_, &AppleMusicClient::requestFailed, this, &AppController::showStatus);
   connect(discord_, &DiscordRpc::statusChanged, this, &AppController::discordConfigChanged);
@@ -586,23 +586,23 @@ void AppController::bootstrap() {
 
 void AppController::loginWithApple() {
   sessionRecoveryAttempted_ = false;
-  showStatus(QStringLiteral("Anmeldefenster geöffnet…"));
+  showStatus(QStringLiteral("Sign-in window opened…"));
   tokens_->launchInteractiveLogin();
 }
 
 void AppController::setManualUserToken(const QString& token) {
   const QString cleaned = token.trimmed();
   if (cleaned.isEmpty()) {
-    showStatus(QStringLiteral("Kein Token eingegeben."));
+    showStatus(QStringLiteral("No token entered."));
     return;
   }
   if (cleaned.size() < 32) {
-    showStatus(QStringLiteral("Der Token sieht zu kurz aus."));
+    showStatus(QStringLiteral("That token looks too short."));
     return;
   }
   sessionRecoveryAttempted_ = false;
   tokens_->setMusicUserToken(cleaned);
-  showStatus(QStringLiteral("Token gespeichert, Mediathek wird geladen."));
+  showStatus(QStringLiteral("Token saved, loading library."));
 }
 
 void AppController::clearAccountState() {
@@ -656,7 +656,7 @@ void AppController::clearAccountState() {
 void AppController::signOut() {
   clearAccountState();
   tokens_->clearUserSession();
-  showStatus(QStringLiteral("Abgemeldet."));
+  showStatus(QStringLiteral("Signed out."));
 }
 
 void AppController::refreshAll() { loadLibrary(/*force=*/true); }
@@ -843,7 +843,7 @@ void AppController::playStation(const QVariantMap& station) {
   queueIndex_ = -1;
   emit queueChanged();
   emit stationChanged();
-  showStatus(QStringLiteral("Sender „%1“ wird geladen…")
+  showStatus(QStringLiteral("Loading station \"%1\"…")
                  .arg(station.value(QStringLiteral("title")).toString()));
   requestStationTracks();
 }

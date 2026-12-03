@@ -4,8 +4,8 @@ import "../theme"
 
 Rectangle {
     id: root
-    property string title: "Mit Apple Music verbinden"
-    property string body: "Für deine Mediathek, Playlists, volle Tracks und Songtexte im Takt."
+    property string title: "Connect Apple Music"
+    property string body: "Sign in for your library, playlists, full tracks, and synced lyrics."
 
     signal loginRequested()
 
@@ -52,7 +52,7 @@ Rectangle {
             Text {
                 id: loginText
                 anchors.centerIn: parent
-                text: app.authHelperAvailable ? "Anmelden" : "Token eingeben"
+                text: app.authHelperAvailable ? "Sign In" : "Enter Token"
                 color: Theme.text
                 font.pixelSize: 13
                 font.weight: Font.DemiBold

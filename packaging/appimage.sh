@@ -10,7 +10,7 @@
 # Environment:
 #   ORCHARD_SKIP_SLIM=1         pack the AppDir without pruning it first
 #   ORCHARD_SLIM_APPIMAGE=1     drop QtWebEngine and orchard-auth; sign-in then
-#                               goes through Settings -> Erweitert -> "Music-Token"
+#                               goes through Settings -> Advanced -> "Paste music token…"
 #   APPIMAGE_COMP=auto|xz|zstd   compressor, default auto (probes the runtime)
 #   APPIMAGE_ZSTD_LEVEL=1..22    zstd level, default 19
 #

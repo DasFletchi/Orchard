@@ -32,14 +32,14 @@ Flickable {
             spacing: 3
             Text {
                 Layout.fillWidth: true
-                text: "Entdecken"
+                text: "Discover"
                 color: Theme.text
                 font.pixelSize: 22
                 font.weight: Font.Bold
             }
             Text {
                 Layout.fillWidth: true
-                text: "Sender und Kategorien"
+                text: "Stations and Categories"
                 color: Theme.textMuted
                 font.pixelSize: 13
             }
@@ -47,7 +47,7 @@ Flickable {
 
         SignInBanner {
             visible: !app.signedIn
-            body: "Für persönliche Sender brauchst du ein Apple-Music-Konto."
+            body: "You need an Apple Music account for personalized stations."
             onLoginRequested: root.loginRequested()
         }
 
@@ -58,7 +58,7 @@ Flickable {
             RowLayout {
                 Layout.fillWidth: true
                 Text {
-                    text: "Sender"
+                    text: "Stations"
                     color: Theme.text
                     font.pixelSize: 17
                     font.weight: Font.Bold
@@ -66,7 +66,7 @@ Flickable {
                 Item { Layout.fillWidth: true }
                 Text {
                     visible: app.stationsLoading
-                    text: "Wird geladen…"
+                    text: "Loading…"
                     color: Theme.textMuted
                     font.pixelSize: 12
                 }
@@ -75,7 +75,7 @@ Flickable {
             Text {
                 visible: !app.signedIn
                 Layout.fillWidth: true
-                text: "Sender erscheinen nach der Anmeldung."
+                text: "Stations appear after signing in."
                 color: Theme.textMuted
                 font.pixelSize: 13
             }
@@ -84,7 +84,7 @@ Flickable {
                 visible: app.signedIn && !app.stationsLoading && !app.stationsError
                          && app.stations.length === 0
                 Layout.fillWidth: true
-                text: "Keine Sender verfügbar."
+                text: "No stations available."
                 color: Theme.textMuted
                 font.pixelSize: 13
             }
@@ -92,7 +92,7 @@ Flickable {
             Text {
                 visible: app.stationsError
                 Layout.fillWidth: true
-                text: "Sender konnten nicht geladen werden."
+                text: "Failed to load stations."
                 color: Theme.textMuted
                 font.pixelSize: 13
             }
@@ -112,7 +112,7 @@ Flickable {
             RowLayout {
                 Layout.fillWidth: true
                 Text {
-                    text: "Kategorien"
+                    text: "Categories"
                     color: Theme.text
                     font.pixelSize: 17
                     font.weight: Font.Bold
@@ -120,7 +120,7 @@ Flickable {
                 Item { Layout.fillWidth: true }
                 Text {
                     visible: app.categoriesLoading && app.categories.length > 0
-                    text: "Wird aktualisiert…"
+                    text: "Updating…"
                     color: Theme.textMuted
                     font.pixelSize: 12
                 }
@@ -164,7 +164,7 @@ Flickable {
             Text {
                 visible: app.categoriesError && app.categories.length === 0
                 Layout.fillWidth: true
-                text: "Kategorien konnten nicht geladen werden."
+                text: "Failed to load categories."
                 color: Theme.textMuted
                 font.pixelSize: 13
             }
@@ -173,7 +173,7 @@ Flickable {
                 visible: !app.categoriesLoading && !app.categoriesError
                          && app.categories.length === 0
                 Layout.fillWidth: true
-                text: "Keine Kategorien verfügbar."
+                text: "No categories available."
                 color: Theme.textMuted
                 font.pixelSize: 13
             }
@@ -193,7 +193,7 @@ Flickable {
             Text {
                 id: discoverRetryText
                 anchors.centerIn: parent
-                text: "Erneut versuchen"
+                text: "Retry"
                 color: Theme.text
                 font.pixelSize: 13
                 font.weight: Font.Medium

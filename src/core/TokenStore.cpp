@@ -78,7 +78,7 @@ namespace {
 QString fetchPublicDeveloperToken(QString* errorOut) {
   const HttpResponse home = HttpClient::get("https://music.apple.com");
   if (!home.ok()) {
-    if (errorOut) *errorOut = QStringLiteral("music.apple.com nicht erreichbar");
+    if (errorOut) *errorOut = QStringLiteral("music.apple.com unreachable");
     return {};
   }
 
@@ -88,14 +88,14 @@ QString fetchPublicDeveloperToken(QString* errorOut) {
   const QRegularExpression scriptRe(QStringLiteral(R"((assets/index[^"']+\.js))"));
   const auto scriptMatch = scriptRe.match(html);
   if (!scriptMatch.hasMatch()) {
-    if (errorOut) *errorOut = QStringLiteral("Konnte Apple-JS-Bundle nicht ermitteln");
+    if (errorOut) *errorOut = QStringLiteral("Could not locate Apple JS bundle");
     return {};
   }
 
   const std::string jsUrl = "https://music.apple.com/" + scriptMatch.captured(1).toStdString();
   const HttpResponse jsResp = HttpClient::get(jsUrl);
   if (!jsResp.ok()) {
-    if (errorOut) *errorOut = QStringLiteral("Fehler beim Laden des Apple-JS-Bundles");
+    if (errorOut) *errorOut = QStringLiteral("Failed to load Apple JS bundle");
     return {};
   }
 
@@ -105,7 +105,7 @@ QString fetchPublicDeveloperToken(QString* errorOut) {
       QStringLiteral(R"((eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiIs[^"'\s]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+))"));
   const auto jwtMatch = jwtRe.match(jsText);
   if (!jwtMatch.hasMatch()) {
-    if (errorOut) *errorOut = QStringLiteral("Kein MusicKit-Developer-Token gefunden");
+    if (errorOut) *errorOut = QStringLiteral("No MusicKit developer token found");
     return {};
   }
   return jwtMatch.captured(1);
@@ -184,8 +184,8 @@ QString TokenStore::findAuthHelperBinary() {
 void TokenStore::launchInteractiveLogin() {
   const QString bin = findAuthHelperBinary();
   if (bin.isEmpty()) {
-    emit loginFailed(QStringLiteral("Anmeldehelfer nicht gefunden. Den Music-Token kannst du "
-                                   "in den Einstellungen unter „Erweitert“ einfügen."));
+    emit loginFailed(QStringLiteral("Sign-in helper not found. You can paste your music token "
+                                   "under Settings → Advanced."));
     return;
   }
 
@@ -193,7 +193,7 @@ void TokenStore::launchInteractiveLogin() {
   connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
     if (error != QProcess::FailedToStart) return;
     proc->deleteLater();
-    emit loginFailed(QStringLiteral("Der Anmeldehelfer konnte nicht gestartet werden."));
+    emit loginFailed(QStringLiteral("Failed to launch sign-in helper."));
   });
   connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
           [this, proc](int exitCode, QProcess::ExitStatus) {
@@ -208,9 +208,9 @@ void TokenStore::launchInteractiveLogin() {
               return;
             }
             if (exitCode != 0) {
-              emit loginFailed(err.isEmpty() ? QStringLiteral("Anmeldung abgebrochen.") : err);
+              emit loginFailed(err.isEmpty() ? QStringLiteral("Sign-in cancelled.") : err);
             } else {
-              emit loginFailed(QStringLiteral("Anmeldung abgebrochen."));
+              emit loginFailed(QStringLiteral("Sign-in cancelled."));
             }
           });
   QStringList args;

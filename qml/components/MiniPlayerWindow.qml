@@ -46,7 +46,7 @@ Window {
                         Layout.fillWidth: true
                         Text {
                             Layout.fillWidth: true
-                            text: app.hasActiveTrack ? (app.currentTrack.title || "") : "Kein Titel"
+                            text: app.hasActiveTrack ? (app.currentTrack.title || "") : "No track"
                             color: Theme.text
                             font.pixelSize: 15
                             font.weight: Font.DemiBold

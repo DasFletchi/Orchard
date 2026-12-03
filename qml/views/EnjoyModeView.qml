@@ -144,7 +144,7 @@ Rectangle {
                 spacing: 3
                 Text {
                     Layout.fillWidth: true
-                    text: app.currentTrack.title || "Nichts wird abgespielt"
+                    text: app.currentTrack.title || "Nothing playing"
                     color: Theme.text
                     font.pixelSize: 22
                     font.weight: Font.Bold

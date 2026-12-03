@@ -51,7 +51,7 @@ class DiscordRpc final : public QObject {
   QByteArray pendingActivity_;
   bool enabled_ = true;
   QString clientId_;
-  QString statusText_ = QStringLiteral("Bereit");
+  QString statusText_ = QStringLiteral("Ready");
   int nonce_ = 1;
 };
 

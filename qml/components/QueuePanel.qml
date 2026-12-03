@@ -92,7 +92,7 @@ Item {
     Text {
         anchors.centerIn: parent
         visible: app.queue.length === 0
-        text: "Warteschlange ist leer"
+        text: "Queue is empty"
         color: Theme.textMuted
         font.pixelSize: 13
     }

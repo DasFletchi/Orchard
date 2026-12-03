@@ -79,7 +79,7 @@ Item {
 
         Text {
             Layout.alignment: Qt.AlignHCenter
-            text: app.hasActiveTrack ? "Kein Songtext verfügbar" : "Nichts wird abgespielt"
+            text: app.hasActiveTrack ? "No lyrics available" : "Nothing playing"
             color: Theme.textMuted
             font.pixelSize: root.largeMode ? 18 : 13
             font.weight: Font.Medium
@@ -90,7 +90,7 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
             visible: !app.signedIn && app.hasActiveTrack
-            text: "Für vollständige Songtexte mit Apple Music anmelden."
+            text: "Sign in to Apple Music for full lyrics."
             color: Theme.textDim
             font.pixelSize: 13
         }

@@ -35,13 +35,13 @@ Item {
             height: 48
             Text {
                 Layout.fillWidth: true
-                text: "Titel in deiner Mediathek"
+                text: "Songs in your Library"
                 color: Theme.text
                 font.pixelSize: 22
                 font.weight: Font.Bold
             }
             Text {
-                text: root.songs.length + " Titel"
+                text: root.songs.length + " songs"
                 color: Theme.textMuted
                 font.pixelSize: 13
                 font.features: ({ "tnum": 1 })
@@ -75,7 +75,7 @@ Item {
 
         Text {
             width: parent.width
-            text: "Titel werden geladen…"
+            text: "Loading songs…"
             color: Theme.textMuted
             font.pixelSize: 13
         }
@@ -107,7 +107,7 @@ Item {
         Text {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
-            text: "Titel konnten nicht geladen werden."
+            text: "Failed to load songs."
             color: Theme.textMuted
             font.pixelSize: 13
             wrapMode: Text.WordWrap
@@ -127,7 +127,7 @@ Item {
             Text {
                 id: retryTxt
                 anchors.centerIn: parent
-                text: "Erneut versuchen"
+                text: "Retry"
                 color: Theme.text
                 font.pixelSize: 13
                 font.weight: Font.Medium
@@ -156,8 +156,8 @@ Item {
         visible: root.songs.length === 0 && !app.libraryLoading && !app.songsLoading
                  && !app.libraryError && !app.songsError
         text: app.signedIn
-              ? (app.songsLoaded ? "Noch keine Titel in deiner Mediathek." : "Keine Titel geladen.")
-              : "Bitte mit Apple Music anmelden, um deine Titel zu sehen."
+              ? (app.songsLoaded ? "No songs in your library yet." : "No songs loaded.")
+              : "Sign in to Apple Music to view your songs."
         color: Theme.textMuted
         font.pixelSize: 13
     }

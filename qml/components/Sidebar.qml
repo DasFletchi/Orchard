@@ -123,17 +123,17 @@ Rectangle {
 
             NavItem {
                 navId: "library"
-                label: "Mediathek"
+                label: "Library"
                 iconPath: "M12 8v4l3 2 M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"
             }
             NavItem {
                 navId: "songs"
-                label: "Alle Titel"
+                label: "All Songs"
                 iconPath: "M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"
             }
             NavItem {
                 navId: "discover"
-                label: "Entdecken"
+                label: "Discover"
                 iconPath: "M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"
             }
         }
@@ -233,7 +233,7 @@ Rectangle {
                 Text {
                     id: loginLabel
                     anchors.centerIn: parent
-                    text: app.authHelperAvailable ? "Anmelden" : "Token"
+                    text: app.authHelperAvailable ? "Sign In" : "Token"
                     color: loginHover.hovered || loginButton.activeFocus ? Theme.text : Theme.textMuted
                     font.pixelSize: 13
                     font.weight: Font.Medium

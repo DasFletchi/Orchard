@@ -9,7 +9,7 @@ Item {
     property string heading: ""
     property string subheading: ""
     property string emptyText: ""
-    property string loadErrorText: "Mediathek konnte nicht geladen werden."
+    property string loadErrorText: "Failed to load library."
     property var collections: []
     property bool showAuthBanner: false
     property bool loading: false
@@ -97,7 +97,7 @@ Item {
                 // Loading skeletons instead of a blank page on first library sync.
                 Text {
                     visible: root.loading && root.collections.length === 0
-                    text: "Wird geladen…"
+                    text: "Loading…"
                     color: Theme.textMuted
                     font.pixelSize: 13
                 }
@@ -167,7 +167,7 @@ Item {
                     Text {
                         id: libraryRetryTxt
                         anchors.centerIn: parent
-                        text: "Erneut versuchen"
+                        text: "Retry"
                         color: Theme.text
                         font.pixelSize: 13
                         font.weight: Font.Medium

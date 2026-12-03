@@ -972,7 +972,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       playDirectUrl(fallbackPreviewUrl);
       return;
     }
-    emit errorOccurred(QStringLiteral("Bitte zuerst mit Apple Music anmelden."));
+    emit errorOccurred(QStringLiteral("Please sign in to Apple Music first."));
     return;
   }
 
@@ -1069,7 +1069,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         postIfCurrent([this] {
           setState(PlaybackState::Stopped);
           emit errorOccurred(QStringLiteral(
-              "GStreamer/PipeWire konnte die Audioausgabe nicht starten – bitte Ausgabegerät prüfen."));
+              "GStreamer/PipeWire failed to start audio output — please check your output device."));
         });
         return;
       }
@@ -1160,9 +1160,9 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         setState(PlaybackState::Stopped);
         emit errorOccurred(
             playbackStatus > 0
-                ? QStringLiteral("webPlayback HTTP %1 – kein Stream für diesen Titel.")
+                ? QStringLiteral("webPlayback HTTP %1 — no stream available for this track.")
                       .arg(playbackStatus)
-                : QStringLiteral("Apple Music hat keinen Stream für diesen Titel geliefert."));
+                : QStringLiteral("Apple Music did not return a stream for this track."));
       });
       return;
     }
@@ -1342,8 +1342,8 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     }
     if (selectedUrl.isEmpty()) {
       const QString reason = sawUnsupportedEncryption
-          ? QStringLiteral("Dieser Titel ist mit Apple FairPlay geschützt – Vorschau läuft.")
-          : QStringLiteral("Apple liefert für diesen Titel keine abspielbare Variante – Vorschau läuft.");
+          ? QStringLiteral("This track is protected with Apple FairPlay — playing preview.")
+          : QStringLiteral("Apple returned no playable stream variant — playing preview.");
       if (fallbackToPreview(reason)) return;
       postIfCurrent([this, reason] {
         setState(PlaybackState::Stopped);
@@ -1366,7 +1366,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       if (aborted()) return;
       if (!varResp.ok()) {
         const QString reason =
-            QStringLiteral("Apple liefert die HLS-Variante nicht – Vorschau läuft.");
+            QStringLiteral("Apple failed to serve the HLS variant — playing preview.");
         if (fallbackToPreview(reason)) return;
         postIfCurrent([this, reason] {
           setState(PlaybackState::Stopped);
@@ -1378,7 +1378,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       m3u8Text = varResp.text();
       if (HlsPlaylist::keyKind(m3u8Text) == HlsPlaylist::KeyKind::Unsupported) {
         const QString reason =
-            QStringLiteral("Dieser Titel ist mit Apple FairPlay geschützt – Vorschau läuft.");
+            QStringLiteral("This track is protected with Apple FairPlay — playing preview.");
         if (fallbackToPreview(reason)) return;
         postIfCurrent([this, reason] {
           setState(PlaybackState::Stopped);
@@ -1402,7 +1402,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
                     .arg(session->playlist.untypedKeys.size()));
     if (session->playlist.segments.empty() || session->playlist.initUrl.empty()) {
       const QString reason =
-          QStringLiteral("Apple liefert eine unvollständige HLS-Playlist – Vorschau läuft.");
+          QStringLiteral("Apple returned an incomplete HLS playlist — playing preview.");
       if (fallbackToPreview(reason)) return;
       postIfCurrent([this, reason] {
         setState(PlaybackState::Stopped);
@@ -1418,7 +1418,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     if (aborted()) return;
     if (!initResp.ok()) {
       const QString reason =
-          QStringLiteral("Apple liefert das HLS-Init-Segment nicht – Vorschau läuft.");
+          QStringLiteral("Apple failed to serve the HLS init segment — playing preview.");
       if (fallbackToPreview(reason)) return;
       postIfCurrent([this, reason] {
         setState(PlaybackState::Stopped);
@@ -1431,7 +1431,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     if (!Mp4Decryptor::parseInitSegment(initResp.body.data(), initResp.body.size(),
                                         &session->initInfo, &mp4Err)) {
       const QString reason = QStringLiteral(
-          "Apple liefert ein unlesbares HLS-Init-Segment – Vorschau läuft.");
+          "Apple returned an unreadable HLS init segment — playing preview.");
       if (fallbackToPreview(reason)) return;
       postIfCurrent([this, reason, mp4Err] {
         setState(PlaybackState::Stopped);
@@ -1457,7 +1457,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     if (needsLicense) {
       if (licenseUrl.isEmpty()) {
         const QString reason =
-            QStringLiteral("Apple liefert für diesen Titel keine Lizenz-URL – Vorschau läuft.");
+            QStringLiteral("Apple returned no license URL for this track — playing preview.");
         if (fallbackToPreview(reason)) return;
         postIfCurrent([this, reason] {
           setState(PlaybackState::Stopped);
@@ -1467,12 +1467,12 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       }
       if (!cdmReady_) {
         if (fallbackToPreview(
-                QStringLiteral("Widevine CDM (libwidevinecdm.so) nicht gefunden – Vorschau läuft."))) {
+                QStringLiteral("Widevine CDM (libwidevinecdm.so) not found — playing preview."))) {
           return;
         }
         postIfCurrent([this] {
           setState(PlaybackState::Stopped);
-          emit errorOccurred(QStringLiteral("Widevine CDM (libwidevinecdm.so) nicht gefunden."));
+          emit errorOccurred(QStringLiteral("Widevine CDM (libwidevinecdm.so) not found."));
         });
         return;
       }
@@ -1490,12 +1490,12 @@ void AudioPlayer::playAppleTrack(const QString& songId,
 
       if (pssh.empty()) {
         if (fallbackToPreview(QStringLiteral(
-                "Für diesen Titel liefert Apple keine Widevine-Daten – Vorschau läuft."))) {
+                "Apple returned no Widevine data for this track — playing preview."))) {
           return;
         }
         postIfCurrent([this] {
           setState(PlaybackState::Stopped);
-          emit errorOccurred(QStringLiteral("Für diesen Titel liefert Apple keine Widevine-Daten."));
+          emit errorOccurred(QStringLiteral("Apple returned no Widevine data for this track."));
         });
         return;
       }
@@ -1569,7 +1569,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
           catalogId.toStdString(), requestWasLibrary, isLibraryItem);
       if (attempts.empty()) {
         cdm_->closeSession(session->cdmSessionId);
-        const QString reason = QStringLiteral("Für diesen Titel fehlt eine Lizenz-ID – Vorschau läuft.");
+        const QString reason = QStringLiteral("Missing license ID for this track — playing preview.");
         if (fallbackToPreview(reason)) return;
         postIfCurrent([this, reason] {
           setState(PlaybackState::Stopped);
@@ -1651,20 +1651,20 @@ void AudioPlayer::playAppleTrack(const QString& songId,
 
       if (!licensed) {
         const QString bodySnippet = QString::fromStdString(licResp.text()).simplified().left(160);
-        QString reason = QStringLiteral("Widevine-Lizenz abgelehnt (HTTP %1")
+        QString reason = QStringLiteral("Widevine license rejected (HTTP %1")
                              .arg(licResp.statusCode);
-        if (licStatus != 0) reason += QStringLiteral(", Status %1").arg(licStatus);
-        if (licErrorCode != 0) reason += QStringLiteral(", Code %1").arg(licErrorCode);
+        if (licStatus != 0) reason += QStringLiteral(", status %1").arg(licStatus);
+        if (licErrorCode != 0) reason += QStringLiteral(", code %1").arg(licErrorCode);
         if (!licMessage.isEmpty()) reason += QStringLiteral(": %1").arg(licMessage);
         reason += QLatin1Char(')');
         // A refusal whose body carries no message is otherwise undiagnosable
         // without the debug trace.
         if (licErrorCode == 0 && licMessage.isEmpty() && !bodySnippet.isEmpty()) {
-          reason += QStringLiteral(" – %1").arg(bodySnippet);
+          reason += QStringLiteral(" — %1").arg(bodySnippet);
         }
         // The CDM build is the other known cause of refused Apple licenses
         // (4.10.3050.0 was broken), so name it in the only channel the user has.
-        reason += QStringLiteral(" [%1 Versuche, ID %2, PSSH %3, CDM %4]")
+        reason += QStringLiteral(" [%1 attempts, ID %2, PSSH %3, CDM %4]")
                       .arg(attemptsMade)
                       .arg(lastAdamId)
                       .arg(QString::fromLatin1(widevine.source))
@@ -1743,7 +1743,7 @@ void AudioPlayer::playAppleTrack(const QString& songId,
       postIfCurrent([this] {
         setState(PlaybackState::Stopped);
         emit errorOccurred(QStringLiteral(
-            "GStreamer/PipeWire konnte die Audioausgabe nicht starten – bitte Ausgabegerät prüfen."));
+            "GStreamer/PipeWire failed to start audio output — please check your output device."));
       });
       return;
     }
@@ -1814,7 +1814,7 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
       if (!segResp.ok()) {
         // Silence is not an acceptable error state: say why the segment is
         // missing instead of leaving the vinyl spinning.
-        fail(QStringLiteral("Audio-Segment %1/%2 konnte nicht geladen werden (HTTP %3%4).")
+        fail(QStringLiteral("Failed to load audio segment %1/%2 (HTTP %3%4).")
                  .arg(i + 1)
                  .arg(session->playlist.segments.size())
                  .arg(segResp.statusCode)
@@ -1933,7 +1933,7 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
     gst_object_unref(appsrcRef);
 
     if (pushFailed) {
-      fail(QStringLiteral("GStreamer hat keine Audiodaten angenommen (Code %1).")
+      fail(QStringLiteral("GStreamer rejected audio buffers (code %1).")
                .arg(static_cast<int>(lastFlow)));
       return;
     }
@@ -1981,7 +1981,7 @@ void AudioPlayer::startPreviewOnLifecycle(const QString& url) {
 
   if (!setupUriPipeline(url)) {
     setState(PlaybackState::Stopped);
-    emit errorOccurred(QStringLiteral("Direct-Audio-Pipeline konnte nicht gestartet werden."));
+    emit errorOccurred(QStringLiteral("Failed to start direct audio pipeline."));
     return;
   }
   setState(PlaybackState::Playing);
@@ -2536,10 +2536,10 @@ void AudioPlayer::pollOnce() {
       QString reason;
       if (waitedMs > 5000 && decoded == 0) {
         reason = QStringLiteral(
-            "Der Decoder liefert keine Audiodaten (AAC/Entschlüsselung) – Vorschau läuft.");
+            "Decoder produced no audio (AAC/decryption) — playing preview.");
       } else if (inspectedNs >= 8000000000ULL && silentNs >= inspectedNs) {
         reason = QStringLiteral(
-            "Der Decoder liefert nur Stille (AAC/Entschlüsselung) – Vorschau läuft.");
+            "Decoder produced only silence (AAC/decryption) — playing preview.");
       }
       if (!reason.isEmpty()) {
         decodeFallbackDone_.store(true, std::memory_order_relaxed);
@@ -2578,7 +2578,7 @@ void AudioPlayer::pollOnce() {
         QMetaObject::invokeMethod(this, [this, gen] {
           if (gen != generation_.load(std::memory_order_relaxed)) return;
           stopWithError(QStringLiteral(
-              "Audioausgabe liefert keinen Ton (GStreamer/PipeWire) – bitte Ausgabegerät prüfen."));
+              "Audio output produced no sound (GStreamer/PipeWire) — please check your output device."));
         }, Qt::QueuedConnection);
         return;
       }
@@ -2617,7 +2617,7 @@ void AudioPlayer::pollOnce() {
     if (type == GST_MESSAGE_ERROR) {
       GError* err = nullptr;
       gst_message_parse_error(msg, &err, nullptr);
-      const QString msgStr = err ? QString::fromUtf8(err->message) : QStringLiteral("Audiofehler");
+      const QString msgStr = err ? QString::fromUtf8(err->message) : QStringLiteral("Audio error");
       if (err) g_error_free(err);
       gst_message_unref(msg);
       gst_object_unref(bus);

@@ -66,14 +66,14 @@ int main(int argc, char** argv) {
   {
     orchard::DiscordRpc rpc;
     rpc.setClientId(QStringLiteral("not-an-id"));
-    check(rpc.statusText() == QStringLiteral("Application-ID ungültig"),
+    check(rpc.statusText() == QStringLiteral("Invalid Application ID"),
           "invalid id is rejected immediately");
     rpc.setClientId(QString());
-    check(rpc.statusText() == QStringLiteral("Application-ID fehlt"),
+    check(rpc.statusText() == QStringLiteral("Missing Application ID"),
           "empty id is reported");
     rpc.updateListening(QStringLiteral("Title"), QStringLiteral("Artist"),
                         QStringLiteral("Album"), QString(), 0, 0, true);
-    check(rpc.statusText() == QStringLiteral("Application-ID fehlt"),
+    check(rpc.statusText() == QStringLiteral("Missing Application ID"),
           "empty id is not connected during playback");
   }
 
@@ -129,15 +129,15 @@ int main(int argc, char** argv) {
     rpc.setClientId(QStringLiteral("345229890980937739"));
     rpc.updateListening(QStringLiteral("Title"), QStringLiteral("Artist"),
                         QStringLiteral("Album"), QString(), 1000, 30000, true);
-    check(rpc.statusText() == QStringLiteral("Verbinde…"),
+    check(rpc.statusText() == QStringLiteral("Connecting…"),
           "handshake starts without claiming a connection");
 
     wait.restart();
-    while (rpc.statusText() != QStringLiteral("Verbunden") && wait.elapsed() < 1000) {
+    while (rpc.statusText() != QStringLiteral("Connected") && wait.elapsed() < 1000) {
       QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
       QThread::msleep(2);
     }
-    check(rpc.statusText() == QStringLiteral("Verbunden"),
+    check(rpc.statusText() == QStringLiteral("Connected"),
           "READY moves the transport to connected");
   }
 

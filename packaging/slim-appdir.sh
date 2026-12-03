@@ -10,8 +10,8 @@
 # libQt6*/libicu* it needs must exist in usr/lib.
 #
 # --without-auth additionally drops the QtWebEngine stack and the orchard-auth
-# helper. That build signs in through Settings -> Erweitert -> "Music-Token
-# einfügen…" instead of the embedded browser, and is about a third of the size.
+# helper. That build signs in through Settings -> Advanced -> "Paste music token…"
+# instead of the embedded browser, and is about a third of the size.
 #
 # The prune deletes files, it does not move them. Keep a deployed AppDir around
 # if you want to pack both a full and a slim image.
