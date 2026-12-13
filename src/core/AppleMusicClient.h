@@ -67,6 +67,23 @@ struct GenreItem {
   QString name;
 };
 
+/// A band/artist page. Apple has no lookup by name, so fetchArtist() searches
+/// the catalog and then resolves the best match into its detail and
+/// discography. found says whether the catalog knew the artist; the two lists
+/// can still hold the library's own songs and albums when it did not.
+struct ArtistProfile {
+  bool found = false;
+  QString id;
+  QString name;
+  QString artworkUrl;
+  QString bgColorHex;
+  QString genre;
+  QString origin;
+  QString bio;
+  QVector<CollectionItem> albums;
+  QVector<TrackItem> topSongs;
+};
+
 struct SearchResults {
   QVector<TrackItem> tracks;
   QVector<CollectionItem> albums;
@@ -106,6 +123,16 @@ class AppleMusicClient final : public QObject {
   /// does not accept every genre id, so category pages use catalog search.
   void fetchCategoryPlaylists(const QString& categoryId, const QString& categoryName);
 
+  /// Loads a band/artist profile: one catalog search for the name, then the
+  /// artist detail (bio, origin) and discography of the best match. Emits
+  /// exactly one artistLoaded() or artistFailed().
+  void fetchArtist(const QString& name);
+
+  /// Sends a personal rating for a song or album: 1 likes it, -1 dislikes it,
+  /// 0 removes the rating. kind is "songs" or "albums"; library ids take the
+  /// library- variant of the endpoint.
+  void setRating(const QString& kind, const QString& id, bool isLibrary, int value);
+
   /// Pulls the next songs of a station. Apple's endpoint answers a rolling feed,
   /// so this is called again whenever the queue runs low.
   void fetchStationNextTracks(const QString& stationId);
@@ -139,6 +166,8 @@ class AppleMusicClient final : public QObject {
   void categoryPlaylistsLoaded(const QString& categoryId,
                                const QVector<orchard::CollectionItem>& playlists);
   void categoryPlaylistsFailed(const QString& categoryId);
+  void artistLoaded(const QString& name, const orchard::ArtistProfile& profile);
+  void artistFailed(const QString& name);
   void stationTracksLoaded(const QString& stationId, const QVector<orchard::TrackItem>& tracks);
   void stationTracksFailed(const QString& stationId);
   void sessionInvalidated();

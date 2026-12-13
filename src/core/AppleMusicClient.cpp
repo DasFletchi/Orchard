@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QUrl>
 
 #include <memory>
@@ -29,6 +30,7 @@ constexpr qint64 kLibraryCollectionFreshSeconds = 120;
 constexpr qint64 kCategoryFreshSeconds = 600;
 constexpr qint64 kGenresFreshSeconds = 86400;
 constexpr qint64 kStorefrontFreshSeconds = 3600;
+constexpr qint64 kArtistFreshSeconds = 900;
 
 QString formatArtwork(const QJsonObject& artwork, int size = 480) {
   QString url = artwork.value(QStringLiteral("url")).toString();
@@ -44,6 +46,23 @@ QString formatBgColor(const QJsonObject& artwork) {
   if (bg.isEmpty()) return {};
   return bg.startsWith(QLatin1Char('#')) ? bg : (QLatin1Char('#') + bg);
 }
+
+/// Apple writes artist bios as HTML. The profile page shows one plain-text
+/// paragraph, so tags and the handful of entities Apple emits are dropped.
+QString stripMarkup(QString text) {
+  static const QRegularExpression tags(QStringLiteral("<[^>]*>"));
+  text.remove(tags);
+  text.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+  text.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
+  text.replace(QStringLiteral("&#39;"), QStringLiteral("'"));
+  text.replace(QStringLiteral("&apos;"), QStringLiteral("'"));
+  text.replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
+  text.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
+  text.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
+  return text.simplified();
+}
+
+QString foldedName(const QString& value) { return value.trimmed().toCaseFolded(); }
 
 /// Personal library responses must never be reused across accounts. Scoping the
 /// cache key by the current music-user-token separates Alice's library from
@@ -279,14 +298,20 @@ void AppleMusicClient::asyncRequest(const char* method,
     if (!userTok.isEmpty()) {
       headers.emplace_back("Music-User-Token", userTok.toStdString());
     }
-    if (verb == "POST") {
+    if (verb == "POST" || verb == "PUT") {
       headers.emplace_back("Content-Type", "application/json");
     }
 
-    const HttpResponse resp = verb == "POST"
-                                  ? HttpClient::postJson(url, payload.empty() ? "{}" : payload,
-                                                         headers)
-                                  : HttpClient::get(url, headers);
+    HttpResponse resp;
+    if (verb == "POST") {
+      resp = HttpClient::postJson(url, payload.empty() ? "{}" : payload, headers);
+    } else if (verb == "PUT") {
+      resp = HttpClient::putJson(url, payload.empty() ? "{}" : payload, headers);
+    } else if (verb == "DELETE") {
+      resp = HttpClient::del(url, headers);
+    } else {
+      resp = HttpClient::get(url, headers);
+    }
     const QByteArray bodyBytes(reinterpret_cast<const char*>(resp.body.data()),
                                static_cast<qsizetype>(resp.body.size()));
     const long status = resp.statusCode;
@@ -372,6 +397,216 @@ void AppleMusicClient::fetchCategoryPlaylists(const QString& categoryId,
     }
     emit categoryPlaylistsLoaded(categoryId, playlists);
   }, kCategoryFreshSeconds);
+}
+
+void AppleMusicClient::fetchArtist(const QString& name) {
+  const QString clean = name.trimmed();
+  if (clean.isEmpty()) {
+    emit artistFailed(clean);
+    return;
+  }
+
+  const QString sf =
+      tokens_->storefront().isEmpty() ? QStringLiteral("us") : tokens_->storefront();
+  const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(clean));
+
+  // One search answers the name, the songs and the albums; the artist detail
+  // and the discography follow for the best match. `pending` keeps the single
+  // artistLoaded() emission until every follow-up request has settled.
+  struct ArtistState {
+    ArtistProfile profile;
+    int pending = 0;
+    bool dispatched = false;
+    bool finished = false;
+  };
+  auto state = std::make_shared<ArtistState>();
+  state->profile.name = clean;
+
+  const auto finish = [this, state, clean]() {
+    if (state->finished || state->pending > 0) return;
+    state->finished = true;
+    if (!state->profile.found && state->profile.albums.isEmpty() &&
+        state->profile.topSongs.isEmpty()) {
+      emit artistFailed(clean);
+      return;
+    }
+    emit artistLoaded(clean, state->profile);
+  };
+
+  const auto settle = [state, finish]() {
+    if (state->pending > 0) --state->pending;
+    finish();
+  };
+
+  const QString searchPath =
+      QStringLiteral("/v1/catalog/%1/search?term=%2&types=artists,songs,albums&limit=25")
+          .arg(sf, encoded);
+  // No cache key: asyncGet would otherwise replay a body up to 15 minutes old
+  // and then drop the fresh answer (the state below can only finish once).
+  // Profiles open rarely, and the library seed paints instantly anyway.
+  asyncGet(
+      searchPath, {},
+      [this, state, sf, clean, finish, settle](const QByteArray& body, long status) {
+        if (state->dispatched) return;
+        state->dispatched = true;
+        if (status < 200 || status >= 300) {
+          state->finished = true;
+          emit artistFailed(clean);
+          return;
+        }
+
+        const QJsonObject results =
+            QJsonDocument::fromJson(body).object().value(QStringLiteral("results")).toObject();
+        const QString wanted = foldedName(clean);
+
+        for (const auto& v : results.value(QStringLiteral("songs"))
+                                 .toObject()
+                                 .value(QStringLiteral("data"))
+                                 .toArray()) {
+          TrackItem track = parseTrack(v.toObject());
+          if (foldedName(track.artist) == wanted) state->profile.topSongs.push_back(track);
+        }
+        for (const auto& v : results.value(QStringLiteral("albums"))
+                                 .toObject()
+                                 .value(QStringLiteral("data"))
+                                 .toArray()) {
+          CollectionItem album = parseCollection(v.toObject());
+          if (foldedName(album.subtitle) == wanted) state->profile.albums.push_back(album);
+        }
+
+        const QJsonArray artistData = results.value(QStringLiteral("artists"))
+                                          .toObject()
+                                          .value(QStringLiteral("data"))
+                                          .toArray();
+        QJsonObject artistObj;
+        for (const auto& v : artistData) {
+          const QJsonObject candidate = v.toObject();
+          if (foldedName(candidate.value(QStringLiteral("attributes"))
+                             .toObject()
+                             .value(QStringLiteral("name"))
+                             .toString()) == wanted) {
+            artistObj = candidate;
+            break;
+          }
+        }
+        if (artistObj.isEmpty() && !artistData.isEmpty()) artistObj = artistData.at(0).toObject();
+        if (artistObj.isEmpty()) {
+          // No artist tile: the library's own songs and albums still describe
+          // the band, so keep them instead of failing the whole page.
+          finish();
+          return;
+        }
+
+        const QJsonObject attributes = artistObj.value(QStringLiteral("attributes")).toObject();
+        state->profile.found = true;
+        state->profile.id = artistObj.value(QStringLiteral("id")).toString();
+        const QJsonObject artwork = attributes.value(QStringLiteral("artwork")).toObject();
+        state->profile.artworkUrl = formatArtwork(artwork, 640);
+        state->profile.bgColorHex = formatBgColor(artwork);
+        state->profile.genre = attributes.value(QStringLiteral("genreNames")).toArray().at(0).toString();
+        state->profile.origin = attributes.value(QStringLiteral("origin")).toString();
+        if (state->profile.artworkUrl.isEmpty() && !state->profile.albums.isEmpty()) {
+          const CollectionItem& first = state->profile.albums.at(0);
+          state->profile.artworkUrl = first.artworkUrl;
+          state->profile.bgColorHex = first.bgColorHex;
+        }
+
+        const QString artistId = state->profile.id;
+        if (artistId.isEmpty()) {
+          finish();
+          return;
+        }
+
+        state->pending = 2;
+        asyncGet(
+            QStringLiteral("/v1/catalog/%1/artists/%2").arg(sf, artistId),
+            QStringLiteral("artist:detail:%1:%2").arg(sf, artistId),
+            [state, settle](const QByteArray& detailBody, long detailStatus) {
+              if (detailStatus >= 200 && detailStatus < 300) {
+                const QJsonArray data = QJsonDocument::fromJson(detailBody)
+                                            .object()
+                                            .value(QStringLiteral("data"))
+                                            .toArray();
+                if (!data.isEmpty()) {
+                  const QJsonObject attr =
+                      data.at(0).toObject().value(QStringLiteral("attributes")).toObject();
+                  const QJsonObject notes = attr.value(QStringLiteral("editorialNotes")).toObject();
+                  QString bio = stripMarkup(notes.value(QStringLiteral("standard")).toString());
+                  if (bio.isEmpty()) {
+                    bio = stripMarkup(notes.value(QStringLiteral("short")).toString());
+                  }
+                  state->profile.bio = bio;
+                  if (state->profile.genre.isEmpty()) {
+                    state->profile.genre =
+                        attr.value(QStringLiteral("genreNames")).toArray().at(0).toString();
+                  }
+                  if (state->profile.origin.isEmpty()) {
+                    state->profile.origin = attr.value(QStringLiteral("origin")).toString();
+                  }
+                  if (state->profile.artworkUrl.isEmpty()) {
+                    const QJsonObject art = attr.value(QStringLiteral("artwork")).toObject();
+                    state->profile.artworkUrl = formatArtwork(art, 640);
+                    state->profile.bgColorHex = formatBgColor(art);
+                  }
+                }
+              }
+              settle();
+            },
+            kArtistFreshSeconds);
+        asyncGet(
+            QStringLiteral("/v1/catalog/%1/artists/%2/albums?limit=25").arg(sf, artistId),
+            QStringLiteral("artist:albums:%1:%2").arg(sf, artistId),
+            [state, settle](const QByteArray& albumsBody, long albumsStatus) {
+              if (albumsStatus >= 200 && albumsStatus < 300) {
+                QVector<CollectionItem> albums;
+                for (const auto& v : QJsonDocument::fromJson(albumsBody)
+                                         .object()
+                                         .value(QStringLiteral("data"))
+                                         .toArray()) {
+                  CollectionItem album = parseCollection(v.toObject());
+                  bool duplicate = false;
+                  for (const auto& known : albums) {
+                    if (known.id == album.id) {
+                      duplicate = true;
+                      break;
+                    }
+                  }
+                  if (!duplicate) albums.push_back(album);
+                }
+                if (!albums.isEmpty()) state->profile.albums = albums;
+              }
+              settle();
+            },
+            kArtistFreshSeconds);
+      },
+      kArtistFreshSeconds);
+}
+
+void AppleMusicClient::setRating(const QString& kind, const QString& id, bool isLibrary,
+                                 int value) {
+  const QString cleanId = id.trimmed();
+  if (cleanId.isEmpty()) return;
+  if (kind != QLatin1String("songs") && kind != QLatin1String("albums")) return;
+
+  // Apple stores ratings per resource type; a library song and the same song in
+  // the catalog stay in sync on Apple's side.
+  const QString type = (isLibrary ? QStringLiteral("library-") : QString()) + kind;
+  const QString path = QStringLiteral("/v1/me/ratings/%1/%2")
+                           .arg(type, QString::fromUtf8(QUrl::toPercentEncoding(cleanId)));
+
+  if (value == 0) {
+    // Failures stay quiet: the app owns its copy of the rating, and an expired
+    // session is already reported by the request path.
+    asyncRequest("DELETE", path, {}, {}, [](const QByteArray&, long) {}, 0);
+    return;
+  }
+
+  QJsonObject payload;
+  payload[QStringLiteral("type")] = QStringLiteral("rating");
+  payload[QStringLiteral("attributes")] =
+      QJsonObject{{QStringLiteral("value"), value > 0 ? 1 : -1}};
+  const QByteArray body = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+  asyncRequest("PUT", path, {}, body, [](const QByteArray&, long) {}, 0);
 }
 
 void AppleMusicClient::fetchLibraryRecentlyAdded(bool force) {

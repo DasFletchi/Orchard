@@ -76,6 +76,13 @@ class AppController final : public QObject {
 
   Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
   Q_PROPERTY(int queueIndex READ queueIndex NOTIFY queueChanged)
+  Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
+  Q_PROPERTY(QVariantMap artistProfile READ artistProfile NOTIFY artistProfileChanged)
+  // Liked/disliked songs and albums, keyed "track:<id>" / "album:<id>" for
+  // bindings, plus the two lists the Liked page shows.
+  Q_PROPERTY(QVariantMap ratings READ ratings NOTIFY ratingsChanged)
+  Q_PROPERTY(QVariantList likedTracks READ likedTracks NOTIFY ratingsChanged)
+  Q_PROPERTY(QVariantList likedAlbums READ likedAlbums NOTIFY ratingsChanged)
 
   Q_PROPERTY(QVariantList lyrics READ lyrics NOTIFY lyricsChanged)
   Q_PROPERTY(bool lyricsSynced READ lyricsSynced NOTIFY lyricsChanged)
@@ -145,6 +152,11 @@ class AppController final : public QObject {
 
   QVariantList queue() const { return queue_; }
   int queueIndex() const { return queueIndex_; }
+  QVariantList history() const { return history_; }
+  QVariantMap artistProfile() const { return artistProfile_; }
+  QVariantMap ratings() const { return ratings_; }
+  QVariantList likedTracks() const { return likedTracks_; }
+  QVariantList likedAlbums() const { return likedAlbums_; }
 
   QVariantList lyrics() const { return lyrics_; }
   bool lyricsSynced() const { return lyricsSynced_; }
@@ -199,6 +211,16 @@ class AppController final : public QObject {
   void removeFromQueue(int index);
   void jumpToQueueIndex(int index);
 
+  /// Opens the band/artist page for `name`. Library songs and albums of that
+  /// artist show at once; the catalog answers with bio and discography later.
+  void openArtist(const QString& name);
+  void clearHistory();
+
+  /// Rates a song or an album: 1 likes it, -1 dislikes it, 0 clears the rating.
+  /// The app stores its own copy and forwards the rating to Apple Music.
+  void rateTrack(const QVariantMap& track, int value);
+  void rateAlbum(const QVariantMap& collection, int value);
+
   void togglePlayPause();
   void pause();
   void resume();
@@ -228,6 +250,9 @@ class AppController final : public QObject {
   void qualityChanged();
   void modesChanged();
   void queueChanged();
+  void historyChanged();
+  void artistProfileChanged();
+  void ratingsChanged();
   void lyricsChanged();
   void activeLyricIndexChanged();
   void statusMessageChanged();
@@ -241,6 +266,11 @@ class AppController final : public QObject {
   /// Warms the item after the current one once audio is actually flowing, so
   /// Next does not start the full webPlayback/licence path from zero.
   void prefetchNextTrack();
+  void notePlayed(const QVariantMap& track);
+  void saveHistory();
+  void applyRating(const QString& kind, const QVariantMap& item, int value);
+  void rebuildRatings();
+  void saveRatings();
   void requestStationTracks();
   void endStation();
   void playStation(const QVariantMap& station);
@@ -313,6 +343,12 @@ class AppController final : public QObject {
   QVariantMap currentTrack_;
   QVariantList queue_;
   int queueIndex_ = -1;
+  QVariantList history_;
+  QVariantMap artistProfile_;
+  QVariantList ratingEntries_;
+  QVariantMap ratings_;
+  QVariantList likedTracks_;
+  QVariantList likedAlbums_;
   /// Bumped on every startQueueIndex so delayed prefetch work cannot warm a
   /// track the user has already skipped.
   quint64 playGeneration_ = 0;

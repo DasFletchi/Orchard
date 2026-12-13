@@ -6,6 +6,7 @@ import "../components"
 
 Item {
     id: root
+    signal artistOpened(string name)
     property var collection: app.activeCollection
     readonly property var trackList: collection.tracks || []
     readonly property bool narrow: width < 540
@@ -80,9 +81,22 @@ Item {
                         Layout.fillWidth: true
                         visible: (root.collection.subtitle || "") !== ""
                         text: root.collection.subtitle || ""
-                        color: Theme.textMuted
+                        color: artistHover.hovered && !root.collection.isPlaylist
+                               ? Theme.text : Theme.textMuted
                         font.pixelSize: 15
+                        font.underline: artistHover.hovered && !root.collection.isPlaylist
                         elide: Text.ElideRight
+
+                        HoverHandler {
+                            id: artistHover
+                            enabled: !root.collection.isPlaylist
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: !root.collection.isPlaylist
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.artistOpened(root.collection.subtitle || "")
+                        }
                     }
 
                     // Genre and year belong under the title, not as an eyebrow.
@@ -152,6 +166,16 @@ Item {
                             }
                         }
 
+                        RatingButtons {
+                            // Playlists have no song/album rating in this app.
+                            visible: !root.collection.isPlaylist && (root.collection.id || "") !== ""
+                            item: root.collection
+                            kind: "album"
+                            iconSize: 16
+                            Layout.leftMargin: 4
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+
                         Rectangle {
                             id: shuffleBtn
                             implicitWidth: shufLbl.implicitWidth + 24
@@ -205,6 +229,7 @@ Item {
             isPlaying: app.isPlaying
             onPlayClicked: app.playTrackFromList(root.trackList, index)
             onQueueAddClicked: if (modelData) app.addToQueue(modelData)
+            onArtistClicked: (name) => root.artistOpened(name)
         }
     }
 

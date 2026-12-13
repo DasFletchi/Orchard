@@ -14,10 +14,11 @@ Rectangle {
     readonly property real wideSideWidth: Math.max(Math.min(320, width * 0.28), wideRightRow.implicitWidth)
 
     signal toggleLyrics()
-    signal toggleQueue()
+    signal toggleListening()
     signal toggleEnjoyMode()
     signal toggleMiniPlayer()
     signal coverClicked()
+    signal artistClicked(string name)
 
     function updatePlayCenterX() {
         const btn = compactMode ? compactPlayBtn : widePlayBtn
@@ -119,13 +120,25 @@ Rectangle {
                     elide: Text.ElideRight
                 }
                 Text {
+                    id: wideArtistText
                     Layout.fillWidth: true
                     text: app.hasActiveTrack
                           ? (app.currentTrack.artist || "")
                           : (app.hasWidevine ? "Ready to play" : "Preview only (Widevine missing)")
-                    color: Theme.textMuted
+                    color: app.hasActiveTrack && wideArtistHover.hovered ? Theme.text : Theme.textMuted
                     font.pixelSize: 13
                     elide: Text.ElideRight
+
+                    HoverHandler {
+                        id: wideArtistHover
+                        enabled: app.hasActiveTrack && (app.currentTrack.artist || "") !== ""
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: app.hasActiveTrack && (app.currentTrack.artist || "") !== ""
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.artistClicked(app.currentTrack.artist || "")
+                    }
                 }
             }
         }
@@ -258,6 +271,13 @@ Rectangle {
                 }
             }
 
+            RatingButtons {
+                item: app.currentTrack
+                kind: "track"
+                iconSize: 15
+                visible: app.hasActiveTrack && (app.currentTrack.id || "") !== ""
+            }
+
             IconButton {
                 active: root.drawerTab === "lyrics"
                 iconSize: 15
@@ -266,10 +286,11 @@ Rectangle {
             }
 
             IconButton {
-                active: root.drawerTab === "queue"
+                active: root.drawerTab === "listening"
                 iconSize: 15
-                iconPath: "M4 6h16 M4 12h16 M4 18h10 M18 15v6 M15 18h6"
-                onClicked: root.toggleQueue()
+                // List + clock: what plays next, what played last.
+                iconPath: "M3 6h9 M3 11h9 M3 16h6 M17 7v5l3 2 M17 21a7 7 0 1 0 0-14 7 7 0 0 0 0 14z"
+                onClicked: root.toggleListening()
             }
 
             IconButton {
@@ -341,9 +362,20 @@ Rectangle {
             Text {
                 Layout.fillWidth: true
                 text: app.hasActiveTrack ? (app.currentTrack.artist || "") : "Ready"
-                color: Theme.textMuted
+                color: compactArtistHover.hovered && app.hasActiveTrack ? Theme.text : Theme.textMuted
                 font.pixelSize: 11
                 elide: Text.ElideRight
+
+                HoverHandler {
+                    id: compactArtistHover
+                    enabled: app.hasActiveTrack && (app.currentTrack.artist || "") !== ""
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: app.hasActiveTrack && (app.currentTrack.artist || "") !== ""
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.artistClicked(app.currentTrack.artist || "")
+                }
             }
         }
 
@@ -354,6 +386,15 @@ Rectangle {
             iconSize: 14
             iconPath: "M4 6h16 M4 12h10 M4 18h14"
             onClicked: root.toggleLyrics()
+        }
+
+        IconButton {
+            implicitWidth: 28
+            implicitHeight: 28
+            active: root.drawerTab === "listening"
+            iconSize: 14
+            iconPath: "M3 6h9 M3 11h9 M3 16h6 M17 7v5l3 2 M17 21a7 7 0 1 0 0-14 7 7 0 0 0 0 14z"
+            onClicked: root.toggleListening()
         }
 
         IconButton {

@@ -6,6 +6,7 @@ import "../components"
 
 Item {
     id: root
+    signal artistOpened(string name)
     property var songs: app.librarySongs
 
     // This page used to be built and its 100 songs fetched on every launch.
@@ -58,6 +59,7 @@ Item {
             isPlaying: app.isPlaying
             onPlayClicked: app.playTrackFromList(root.songs, index)
             onQueueAddClicked: if (modelData) app.addToQueue(modelData)
+            onArtistClicked: (name) => root.artistOpened(name)
         }
     }
 

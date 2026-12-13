@@ -9,6 +9,14 @@ Rectangle {
 
     readonly property bool stacked: width < 760
     readonly property string trackBg: app.currentTrack.bgColor || ""
+    // The cover is the stage. It grows with both axes but never eats the
+    // lyrics column, and it is centred in its half instead of hugging the
+    // left edge.
+    readonly property int coverSize: root.stacked
+        ? Math.max(112, Math.min(root.width - 96, Math.round(root.height * 0.28)))
+        : Math.max(220, Math.min(560, Math.min(Math.round(root.width * 0.44),
+                                               Math.round(root.height * 0.62))))
+
     color: Theme.bg
 
     // Quality is metadata, not a headline. Keep it beside the track line instead
@@ -35,6 +43,79 @@ Rectangle {
             font.pixelSize: 11
             font.weight: Font.Medium
             font.features: ({ "tnum": 1 })
+        }
+    }
+
+    // Scrubber + transport, shared by the wide and the narrow stage so the two
+    // layouts cannot drift apart.
+    component PlayerControls: ColumnLayout {
+        id: controls
+        property bool small: false
+
+        Layout.fillWidth: true
+        Layout.topMargin: small ? 0 : 4
+        spacing: 6
+
+        SlimSlider {
+            Layout.fillWidth: true
+            value: app.durationMs > 0 ? (app.positionMs / app.durationMs) : 0.0
+            onMoved: (v) => {
+                if (app.durationMs > 0) app.seekMs(Math.round(v * app.durationMs))
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Text {
+                text: app.formatTime(app.positionMs)
+                color: Theme.textMuted
+                font.pixelSize: 11
+                font.features: ({ "tnum": 1 })
+            }
+            Item { Layout.fillWidth: true }
+            Text {
+                text: app.formatTime(app.durationMs)
+                color: Theme.textMuted
+                font.pixelSize: 11
+                font.features: ({ "tnum": 1 })
+            }
+        }
+
+        RowLayout {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 2
+            spacing: controls.small ? 16 : 20
+
+            IconButton {
+                active: app.shuffleMode
+                iconSize: controls.small ? 14 : 15
+                iconPath: "M16 3h5v5 M4 20L21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5"
+                onClicked: app.shuffleMode = !app.shuffleMode
+            }
+            IconButton {
+                iconSize: controls.small ? 16 : 18
+                filled: true
+                iconColor: Theme.text
+                iconPath: "M6 5h2v14H6z M9.5 12L20 19V5z"
+                onClicked: app.previousTrack()
+            }
+            PlayCircleButton {
+                buttonSize: controls.small ? 36 : 40
+                onClicked: app.togglePlayPause()
+            }
+            IconButton {
+                iconSize: controls.small ? 16 : 18
+                filled: true
+                iconColor: Theme.text
+                iconPath: "M16 5h2v14h-2z M6 5v14l10.5-7z"
+                onClicked: app.nextTrack()
+            }
+            IconButton {
+                active: app.repeatMode
+                iconSize: controls.small ? 14 : 15
+                iconPath: "M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3"
+                onClicked: app.repeatMode = !app.repeatMode
+            }
         }
     }
 
@@ -70,174 +151,151 @@ Rectangle {
         }
     }
 
-    // Content Split (Wide / Fullscreen) OR Stacked (1/8 - 1/4 width)
-    GridLayout {
+    // Wide: centred artwork and transport on the left, lyrics on the right.
+    RowLayout {
+        visible: !root.stacked
         anchors.fill: parent
         anchors.topMargin: 54
         anchors.bottomMargin: 24
-        anchors.leftMargin: root.stacked ? 18 : Math.max(36, root.width * 0.06)
-        anchors.rightMargin: root.stacked ? 18 : Math.max(36, root.width * 0.06)
-        columns: root.stacked ? 1 : 2
-        columnSpacing: 48
-        rowSpacing: 18
+        anchors.leftMargin: Math.max(28, root.width * 0.045)
+        anchors.rightMargin: Math.max(28, root.width * 0.045)
+        spacing: 44
 
-        // Left / Top: Artwork + Controls
-        ColumnLayout {
-            Layout.fillWidth: root.stacked
-            Layout.preferredWidth: root.stacked ? -1 : Math.min(420, root.width * 0.40)
-            Layout.alignment: root.stacked ? Qt.AlignTop : Qt.AlignVCenter
-            spacing: root.stacked ? 10 : 18
+        Item {
+            Layout.preferredWidth: Math.max(root.coverSize, Math.min(600, root.width * 0.48))
+            Layout.fillHeight: true
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 14
+            ColumnLayout {
+                anchors.centerIn: parent
+                width: Math.min(parent.width, root.coverSize + 40)
+                spacing: 16
 
-                CoverArt {
-                    id: heroCover
-                    readonly property int wideSize: Math.min(380, Math.min(root.width * 0.36, root.height * 0.50))
-                    Layout.preferredWidth: root.stacked ? 88 : Math.max(200, wideSize)
-                    Layout.preferredHeight: Layout.preferredWidth
-                    Layout.alignment: root.stacked ? Qt.AlignVCenter : Qt.AlignHCenter
-                    cornerRadius: root.stacked ? 10 : 14
-                    source: app.currentTrack.highResArtworkUrl || app.currentTrack.artworkUrl || ""
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: root.coverSize
+
+                    CoverArt {
+                        width: root.coverSize
+                        height: root.coverSize
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        cornerRadius: 14
+                        source: app.currentTrack.highResArtworkUrl || app.currentTrack.artworkUrl || ""
+                    }
                 }
 
-                // Inline title on stacked narrow mode
                 ColumnLayout {
-                    visible: root.stacked
                     Layout.fillWidth: true
                     spacing: 3
+
                     Text {
                         Layout.fillWidth: true
-                        text: app.currentTrack.title || "Orchard"
+                        horizontalAlignment: Text.AlignHCenter
+                        text: app.currentTrack.title || "Nothing playing"
                         color: Theme.text
-                        font.pixelSize: 18
+                        font.pixelSize: 24
                         font.weight: Font.Bold
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
                         elide: Text.ElideRight
                     }
-                    Text {
-                        Layout.fillWidth: true
-                        text: app.currentTrack.artist || ""
-                        color: Theme.textMuted
-                        font.pixelSize: 13
-                        elide: Text.ElideRight
-                    }
+
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 6
+                        spacing: 8
+
+                        Item { Layout.fillWidth: true }
+
                         Text {
-                            Layout.fillWidth: true
-                            text: app.currentTrack.album || ""
-                            color: Theme.textDim
-                            font.pixelSize: 13
+                            text: root.metadataLine([app.currentTrack.artist, app.currentTrack.album])
+                            color: Theme.textMuted
+                            font.pixelSize: 14
                             elide: Text.ElideRight
+                            Layout.maximumWidth: Math.max(120, root.coverSize - 60)
                         }
+
                         QualityBadge { Layout.alignment: Qt.AlignVCenter }
-                    }
-                }
-            }
 
-            // Full-width title under cover on wide/fullscreen
-            ColumnLayout {
-                visible: !root.stacked
-                Layout.fillWidth: true
-                spacing: 3
-                Text {
-                    Layout.fillWidth: true
-                    text: app.currentTrack.title || "Nothing playing"
-                    color: Theme.text
-                    font.pixelSize: 22
-                    font.weight: Font.Bold
-                    elide: Text.ElideRight
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.metadataLine([app.currentTrack.artist, app.currentTrack.album])
-                        color: Theme.textMuted
-                        font.pixelSize: 15
-                        elide: Text.ElideRight
-                    }
-                    QualityBadge { Layout.alignment: Qt.AlignVCenter }
-                }
-            }
-
-            // Scrubber + Transport inside Enjoy Mode
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 6
-
-                SlimSlider {
-                    Layout.fillWidth: true
-                    value: app.durationMs > 0 ? (app.positionMs / app.durationMs) : 0.0
-                    onMoved: (v) => {
-                        if (app.durationMs > 0) app.seekMs(Math.round(v * app.durationMs))
+                        Item { Layout.fillWidth: true }
                     }
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        text: app.formatTime(app.positionMs)
-                        color: Theme.textMuted
-                        font.pixelSize: 11
-                        font.features: ({ "tnum": 1 })
-                    }
-                    Item { Layout.fillWidth: true }
-                    Text {
-                        text: app.formatTime(app.durationMs)
-                        color: Theme.textMuted
-                        font.pixelSize: 11
-                        font.features: ({ "tnum": 1 })
-                    }
-                }
-
-                RowLayout {
+                RatingButtons {
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.topMargin: 2
-                    spacing: 20
-
-                    IconButton {
-                        active: app.shuffleMode
-                        iconSize: 15
-                        iconPath: "M16 3h5v5 M4 20L21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5"
-                        onClicked: app.shuffleMode = !app.shuffleMode
-                    }
-                    IconButton {
-                        iconSize: 18
-                        filled: true
-                        iconColor: Theme.text
-                        iconPath: "M6 5h2v14H6z M9.5 12L20 19V5z"
-                        onClicked: app.previousTrack()
-                    }
-                    PlayCircleButton {
-                        buttonSize: 40
-                        onClicked: app.togglePlayPause()
-                    }
-                    IconButton {
-                        iconSize: 18
-                        filled: true
-                        iconColor: Theme.text
-                        iconPath: "M16 5h2v14h-2z M6 5v14l10.5-7z"
-                        onClicked: app.nextTrack()
-                    }
-                    IconButton {
-                        active: app.repeatMode
-                        iconSize: 15
-                        iconPath: "M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3"
-                        onClicked: app.repeatMode = !app.repeatMode
-                    }
+                    item: app.currentTrack
+                    kind: "track"
+                    iconSize: 16
                 }
+
+                PlayerControls {}
             }
         }
 
-        // Right / Bottom: Large Time-Synced Lyrics
         LyricsPanel {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            largeMode: !root.stacked
+            largeMode: true
+        }
+    }
+
+    // Narrow: one centred column, artwork first, lyrics below.
+    ColumnLayout {
+        visible: root.stacked
+        anchors.fill: parent
+        anchors.topMargin: 52
+        anchors.bottomMargin: 16
+        anchors.leftMargin: 18
+        anchors.rightMargin: 18
+        spacing: 10
+
+        CoverArt {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: root.coverSize
+            Layout.preferredHeight: root.coverSize
+            cornerRadius: 12
+            source: app.currentTrack.highResArtworkUrl || app.currentTrack.artworkUrl || ""
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+
+            Text {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: app.currentTrack.title || "Nothing playing"
+                color: Theme.text
+                font.pixelSize: 18
+                font.weight: Font.Bold
+                elide: Text.ElideRight
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Item { Layout.fillWidth: true }
+                Text {
+                    text: root.metadataLine([app.currentTrack.artist, app.currentTrack.album])
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                    elide: Text.ElideRight
+                }
+                QualityBadge { Layout.alignment: Qt.AlignVCenter }
+                Item { Layout.fillWidth: true }
+            }
+        }
+
+        RatingButtons {
+            Layout.alignment: Qt.AlignHCenter
+            item: app.currentTrack
+            kind: "track"
+            iconSize: 15
+        }
+
+        PlayerControls { small: true }
+
+        LyricsPanel {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            largeMode: false
         }
     }
 }

@@ -19,10 +19,10 @@
         <file>components/FocusRing.qml</file>
         <file>components/HoverWarm.qml</file>
         <file>components/IconButton.qml</file>
+        <file>components/ListeningPanel.qml</file>
         <file>components/LyricsPanel.qml</file>
         <file>components/MiniPlayerWindow.qml</file>
         <file>components/PlayerBar.qml</file>
-        <file>components/QueuePanel.qml</file>
         <file>components/SettingsModal.qml</file>
         <file>components/Sidebar.qml</file>
         <file>components/SignInBanner.qml</file>
@@ -32,7 +32,11 @@
         <file>components/TrackRow.qml</file>
         <file>components/VectorIcon.qml</file>
         <file>components/PlayCircleButton.qml</file>
+        <file>components/RatingButtons.qml</file>
         <file>views/AlbumDetailView.qml</file>
+        <file>views/ArtistsView.qml</file>
+        <file>views/ArtistView.qml</file>
+        <file>views/LikedView.qml</file>
         <file>views/CollectionGridView.qml</file>
         <file>views/DiscoverView.qml</file>
         <file>views/EnjoyModeView.qml</file>

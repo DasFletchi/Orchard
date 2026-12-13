@@ -1,0 +1,253 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "../theme"
+
+Item {
+    id: root
+
+    // Everything after the current queue entry. Bindings on app.queue and
+    // app.queueIndex rebuild the slice, so a skip, a jump or a new album
+    // updates the panel without a manual refresh.
+    readonly property var upNext: {
+        const queue = app.queue || []
+        // Nothing playing yet: the whole queue is still ahead.
+        const start = app.queueIndex < 0 ? 0 : app.queueIndex + 1
+        if (start >= queue.length) return []
+        return queue.slice(start)
+    }
+    readonly property var recent: app.history || []
+
+    component SectionTitle: Text {
+        Layout.fillWidth: true
+        color: Theme.textDim
+        font.pixelSize: 11
+        font.weight: Font.DemiBold
+        font.letterSpacing: 1.3
+        text: ""
+    }
+
+    component TrackLine: Rectangle {
+        id: line
+        property var track: ({})
+        property int number: -1
+        property bool current: false
+        property string trailing: ""
+        signal jump()
+        signal removeRequested()
+
+        Layout.fillWidth: true
+        height: 52
+        radius: Theme.radiusSm
+        color: line.current ? Theme.surfaceActive
+                            : (lineHover.hovered ? Theme.surfaceHover : "transparent")
+        activeFocusOnTab: true
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 6
+            anchors.rightMargin: 6
+            spacing: 9
+
+            Text {
+                visible: line.number > 0
+                Layout.preferredWidth: 14
+                horizontalAlignment: Text.AlignRight
+                text: line.number > 0 ? String(line.number) : ""
+                color: Theme.textDim
+                font.pixelSize: 11
+                font.features: ({ "tnum": 1 })
+            }
+
+            CoverArt {
+                Layout.preferredWidth: 36
+                Layout.preferredHeight: 36
+                cornerRadius: 5
+                animated: false
+                source: line.track.artworkUrl || line.track.artworkSmallUrl || ""
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 1
+
+                Text {
+                    Layout.fillWidth: true
+                    text: line.track.title || line.track.name || ""
+                    color: line.current ? Theme.accentText : Theme.text
+                    font.pixelSize: 13
+                    font.weight: line.current ? Font.DemiBold : Font.Medium
+                    elide: Text.ElideRight
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: line.track.artist || line.track.subtitle || ""
+                    color: Theme.textMuted
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+            }
+
+            IconButton {
+                id: actionBtn
+                visible: line.trailing !== "" && (lineHover.hovered || line.activeFocus || actionBtn.activeFocus)
+                implicitWidth: 24
+                implicitHeight: 24
+                iconSize: 12
+                iconPath: line.trailing
+                onClicked: line.removeRequested()
+            }
+
+            Text {
+                visible: line.current
+                text: "Playing"
+                color: Theme.accentText
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+            }
+        }
+
+        HoverHandler { id: lineHover }
+        MouseArea {
+            anchors.fill: parent
+            // Leave the trailing button reachable: the row handler sits above
+            // the layout, so it must stop short of the button's 24 px slot.
+            anchors.rightMargin: actionBtn.visible ? 32 : 0
+            cursorShape: Qt.PointingHandCursor
+            onClicked: line.jump()
+        }
+
+        Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                line.jump()
+                event.accepted = true
+            }
+        }
+
+        FocusRing { target: line; targetRadius: line.radius }
+    }
+
+    Flickable {
+        id: scroll
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: col.implicitHeight + 24
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: AppScrollBar { orientation: Qt.Vertical }
+
+        ColumnLayout {
+            id: col
+            x: 8
+            y: 8
+            width: Math.max(0, parent.width - 16)
+            spacing: 6
+
+            // NOW PLAYING -----------------------------------------------------
+            SectionTitle { text: "NOW PLAYING" }
+
+            TrackLine {
+                visible: app.hasActiveTrack
+                current: true
+                track: app.currentTrack
+                onJump: app.togglePlayPause()
+            }
+
+            Text {
+                visible: !app.hasActiveTrack
+                Layout.fillWidth: true
+                Layout.topMargin: 2
+                text: "Nothing playing."
+                color: Theme.textMuted
+                font.pixelSize: 13
+            }
+
+            Item { Layout.preferredHeight: 6 }
+
+            // UP NEXT ---------------------------------------------------------
+            RowLayout {
+                Layout.fillWidth: true
+                SectionTitle { Layout.fillWidth: true; text: "UP NEXT" }
+                Text {
+                    visible: root.upNext.length > 0
+                    text: root.upNext.length
+                    color: Theme.textDim
+                    font.pixelSize: 11
+                }
+            }
+
+            Repeater {
+                model: root.upNext
+                delegate: TrackLine {
+                    track: modelData || ({})
+                    number: app.queueIndex + 2 + index
+                    trailing: "M18 6L6 18 M6 6l12 12"
+                    onJump: app.jumpToQueueIndex(app.queueIndex + 1 + index)
+                    onRemoveRequested: app.removeFromQueue(app.queueIndex + 1 + index)
+                }
+            }
+
+            Text {
+                visible: root.upNext.length === 0
+                Layout.fillWidth: true
+                Layout.topMargin: 2
+                text: app.stationMode ? "The station picks the next tracks as it goes."
+                                      : "Nothing queued after this track."
+                color: Theme.textMuted
+                font.pixelSize: 13
+                wrapMode: Text.WordWrap
+            }
+
+            Item { Layout.preferredHeight: 10 }
+
+            // RECENTLY PLAYED -------------------------------------------------
+            RowLayout {
+                Layout.fillWidth: true
+                SectionTitle { Layout.fillWidth: true; text: "RECENTLY PLAYED" }
+
+                Text {
+                    id: clearHistoryBtn
+                    visible: root.recent.length > 0
+                    text: "Clear"
+                    color: clearHistoryHover.hovered || clearHistoryBtn.activeFocus
+                           ? Theme.text : Theme.textDim
+                    font.pixelSize: 11
+                    activeFocusOnTab: visible
+
+                    HoverHandler { id: clearHistoryHover }
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: app.clearHistory()
+                    }
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                            app.clearHistory()
+                            event.accepted = true
+                        }
+                    }
+                }
+            }
+
+            Repeater {
+                model: root.recent
+                delegate: TrackLine {
+                    track: modelData || ({})
+                    current: !!(modelData && app.currentTrack.id
+                                && app.currentTrack.id === modelData.id)
+                    onJump: app.playTrackMap(modelData)
+                }
+            }
+
+            Text {
+                visible: root.recent.length === 0
+                Layout.fillWidth: true
+                Layout.topMargin: 2
+                text: "Nothing played yet."
+                color: Theme.textMuted
+                font.pixelSize: 13
+            }
+        }
+    }
+}

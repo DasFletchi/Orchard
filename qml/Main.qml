@@ -25,9 +25,9 @@ Window {
     readonly property bool isCompact: width >= 560 && width < 920
     readonly property bool isWide: width >= 920
 
-    property string currentPage: "library"   // "library" | "discover" | "songs" | "album" | "category" | "search"
+    property string currentPage: "library"   // "library" | "discover" | "songs" | "liked" | "artists" | "artist" | "album" | "category" | "search"
     property var navHistory: []
-    property string drawerTab: ""            // "" | "lyrics" | "queue"
+    property string drawerTab: ""            // "" | "lyrics" | "listening"
     property bool enjoyMode: false
     property bool settingsOpen: false
     property bool miniMode: false
@@ -39,6 +39,9 @@ Window {
     property bool albumPageLoaded: false
     property bool categoryPageLoaded: false
     property bool searchPageLoaded: false
+    property bool likedPageLoaded: false
+    property bool artistsPageLoaded: false
+    property bool artistPageLoaded: false
     property bool enjoyLoaded: false
     property bool settingsLoaded: false
 
@@ -48,6 +51,9 @@ Window {
         else if (currentPage === "album") albumPageLoaded = true
         else if (currentPage === "category") categoryPageLoaded = true
         else if (currentPage === "search") searchPageLoaded = true
+        else if (currentPage === "liked") likedPageLoaded = true
+        else if (currentPage === "artists") artistsPageLoaded = true
+        else if (currentPage === "artist") artistPageLoaded = true
     }
     onEnjoyModeChanged: if (enjoyMode) enjoyLoaded = true
     onSettingsOpenChanged: if (settingsOpen) settingsLoaded = true
@@ -131,6 +137,19 @@ Window {
         navigateTo("category")
     }
 
+    function openArtist(name) {
+        if (!name) return
+        app.openArtist(name)
+        // Another band opened from inside an artist page replaces the profile
+        // in place; the artists index stays the page Back returns to.
+        if (currentPage === "artist") {
+            if (navHistory.length === 0 || navHistory[navHistory.length - 1] !== "artists")
+                navHistory = navHistory.concat(["artists"])
+            return
+        }
+        navigateTo("artist")
+    }
+
     function toggleDrawer(tab) {
         drawerTab = (drawerTab === tab) ? "" : tab
     }
@@ -159,6 +178,7 @@ Window {
         return f === null || f === win.contentItem
                 || f === discoverLoader || f === songsLoader || f === albumLoader
                 || f === categoryLoader || f === searchLoader || f === enjoyLoader
+                || f === artistsLoader || f === artistLoader || f === likedLoader
     }
 
     function setMiniMode(enabled) {
@@ -185,7 +205,7 @@ Window {
         onActivated: app.togglePlayPause()
     }
     Shortcut { sequence: "Ctrl+L"; enabled: !settingsOpen; onActivated: toggleDrawer("lyrics") }
-    Shortcut { sequence: "Ctrl+Q"; enabled: !settingsOpen; onActivated: toggleDrawer("queue") }
+    Shortcut { sequence: "Ctrl+Q"; enabled: !settingsOpen; onActivated: toggleDrawer("listening") }
     Shortcut { sequence: "Ctrl+E"; enabled: !settingsOpen; onActivated: enjoyMode = !enjoyMode }
     Shortcut { sequence: "F11"; enabled: !settingsOpen; onActivated: toggleFullscreen() }
     Shortcut { sequence: "Ctrl+M"; enabled: !settingsOpen; onActivated: setMiniMode(!miniMode) }
@@ -244,11 +264,16 @@ Window {
                     Layout.fillHeight: true
                     Layout.preferredWidth: win.isCompact ? 56 : 212
                     compactRail: win.isCompact
-                    activeNav: win.currentPage === "album"
-                               ? (win.navHistory.length > 0
-                                  && win.navHistory[win.navHistory.length - 1] === "category"
-                                  ? "discover" : "library")
-                               : (win.currentPage === "category" ? "discover" : win.currentPage)
+                    activeNav: {
+                        if (win.currentPage === "artist") return "artists"
+                        if (win.currentPage === "album" && win.navHistory.length > 0) {
+                            const previous = win.navHistory[win.navHistory.length - 1]
+                            if (previous === "category") return "discover"
+                            if (previous === "artist") return "artists"
+                            return "library"
+                        }
+                        return win.currentPage === "category" ? "discover" : win.currentPage
+                    }
                     onNavSelected: (navId) => win.navigateTo(navId)
                     onPlaylistOpened: (col) => win.openCollectionItem(col)
                     onSettingsClicked: win.settingsOpen = true
@@ -409,6 +434,8 @@ Window {
                                 model: [
                                     { id: "library", label: "Library" },
                                     { id: "songs", label: "Songs" },
+                                    { id: "liked", label: "Liked" },
+                                    { id: "artists", label: "Artists" },
                                     { id: "discover", label: "Discover" }
                                 ]
                                 delegate: Rectangle {
@@ -417,6 +444,8 @@ Window {
                                     height: 28
                                     radius: 5
                                     readonly property bool act: win.currentPage === modelData.id
+                                                                 || (modelData.id === "artists"
+                                                                     && win.currentPage === "artist")
                                     color: act ? Theme.surfaceActive : "transparent"
                                     activeFocusOnTab: true
                                     Text {
@@ -487,6 +516,9 @@ Window {
                             enabled: visible
                             focus: visible
                             source: "views/SongsListView.qml"
+                            onLoaded: item.artistOpened.connect(function(name) {
+                                win.openArtist(name)
+                            })
                         }
 
                         Loader {
@@ -497,6 +529,53 @@ Window {
                             enabled: visible
                             focus: visible
                             source: "views/AlbumDetailView.qml"
+                            onLoaded: item.artistOpened.connect(function(name) {
+                                win.openArtist(name)
+                            })
+                        }
+
+                        Loader {
+                            id: likedLoader
+                            anchors.fill: parent
+                            active: win.likedPageLoaded
+                            visible: win.currentPage === "liked"
+                            enabled: visible
+                            focus: visible
+                            source: "views/LikedView.qml"
+                            onLoaded: item.albumOpened.connect(function(col) {
+                                win.openCollectionItem(col)
+                            })
+                        }
+
+                        Loader {
+                            id: artistsLoader
+                            anchors.fill: parent
+                            active: win.artistsPageLoaded
+                            visible: win.currentPage === "artists"
+                            enabled: visible
+                            focus: visible
+                            source: "views/ArtistsView.qml"
+                            onLoaded: item.artistOpened.connect(function(name) {
+                                win.openArtist(name)
+                            })
+                        }
+
+                        Loader {
+                            id: artistLoader
+                            anchors.fill: parent
+                            active: win.artistPageLoaded
+                            visible: win.currentPage === "artist"
+                            enabled: visible
+                            focus: visible
+                            source: "views/ArtistView.qml"
+                            onLoaded: {
+                                item.albumOpened.connect(function(col) {
+                                    win.openCollectionItem(col)
+                                })
+                                item.artistOpened.connect(function(name) {
+                                    win.openArtist(name)
+                                })
+                            }
                         }
 
                         Loader {
@@ -534,6 +613,7 @@ Window {
                             onLoaded: {
                                 item.collectionOpened.connect(function(c) { win.openCollectionItem(c) })
                                 item.collectionPlayNow.connect(function(c) { win.openCollectionItem(c) })
+                                item.artistOpened.connect(function(name) { win.openArtist(name) })
                             }
                         }
                     }
@@ -606,32 +686,32 @@ Window {
                                 }
 
                                 Rectangle {
-                                    id: queueTab
+                                    id: listeningTab
                                     height: 28
                                     implicitWidth: queHdr.implicitWidth + 18
                                     radius: 5
-                                    color: win.drawerTab === "queue" ? Theme.surfaceActive : "transparent"
+                                    color: win.drawerTab === "listening" ? Theme.surfaceActive : "transparent"
                                     activeFocusOnTab: true
                                     Text {
                                         id: queHdr
                                         anchors.centerIn: parent
-                                        text: "Queue"
-                                        color: win.drawerTab === "queue" || queueTab.activeFocus ? Theme.text : Theme.textMuted
+                                        text: "Listening"
+                                        color: win.drawerTab === "listening" || listeningTab.activeFocus ? Theme.text : Theme.textMuted
                                         font.pixelSize: 13
                                         font.weight: Font.Medium
                                     }
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: win.drawerTab = "queue"
+                                        onClicked: win.drawerTab = "listening"
                                     }
                                     Keys.onPressed: (event) => {
                                         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                                            win.drawerTab = "queue"
+                                            win.drawerTab = "listening"
                                             event.accepted = true
                                         }
                                     }
-                                    FocusRing { target: queueTab; targetRadius: queueTab.radius }
+                                    FocusRing { target: listeningTab; targetRadius: listeningTab.radius }
                                 }
 
                                 Item { Layout.fillWidth: true }
@@ -651,8 +731,8 @@ Window {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                         }
-                        QueuePanel {
-                            visible: win.drawerTab === "queue"
+                        ListeningPanel {
+                            visible: win.drawerTab === "listening"
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                         }
@@ -687,7 +767,7 @@ Window {
                             spacing: 6
                             Text {
                                 Layout.fillWidth: true
-                                text: win.drawerTab === "lyrics" ? "Lyrics" : "Queue"
+                                text: win.drawerTab === "lyrics" ? "Lyrics" : "Listening"
                                 color: Theme.text
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
@@ -707,8 +787,8 @@ Window {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                     }
-                    QueuePanel {
-                        visible: win.drawerTab === "queue"
+                    ListeningPanel {
+                        visible: win.drawerTab === "listening"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                     }
@@ -718,15 +798,30 @@ Window {
             // Spinning real vinyl disc peeking cleanly behind PlayerBar's top hairline
             Item {
                 id: peekingVinyl
-                visible: app.vinylEnabled && !app.reduceMotion && app.hasActiveTrack
+                // Reduced motion only stops the rotation: hiding the record made
+                // the setting look broken on desktops that disable animations.
+                visible: app.vinylEnabled && app.hasActiveTrack
                          && !win.enjoyMode && playerBar.visible
                 readonly property int discSize: win.width < 680 ? Math.min(88, app.vinylSize) : app.vinylSize
-                readonly property int peekPx: Math.round(discSize * 0.25)
+                // A third of the disc: enough to read as a record, small enough
+                // to stay a peek behind the bar.
+                readonly property int peekPx: Math.round(discSize * 0.32)
                 width: discSize
                 height: discSize
                 x: Math.round(playerBar.playButtonCenterX - width / 2)
                 y: stageArea.height - peekPx
                 z: 15
+
+                // If the record art ever fails to load, a plain disc still shows
+                // up, so the setting can never silently do nothing.
+                Rectangle {
+                    anchors.fill: parent
+                    visible: vinylDisc.status !== Image.Ready
+                    radius: width / 2
+                    color: "#1B1B20"
+                    border.width: 1
+                    border.color: Theme.border
+                }
 
                 Image {
                     id: vinylDisc
@@ -746,9 +841,19 @@ Window {
                         to: vinylDisc.spinStart + 360
                         duration: 4200
                         loops: Animation.Infinite
-                        running: peekingVinyl.visible && app.isPlaying
+                        running: peekingVinyl.visible && app.isPlaying && !app.reduceMotion
                         onStopped: vinylDisc.spinStart = vinylDisc.rotation % 360
                     }
+                }
+
+                // The record art is almost black: a faint sheen and a hairline
+                // rim keep the disc readable against the app background.
+                Rectangle {
+                    anchors.fill: parent
+                    radius: width / 2
+                    color: Qt.rgba(1, 1, 1, 0.05)
+                    border.width: 1
+                    border.color: Theme.border
                 }
             }
 
@@ -814,10 +919,11 @@ Window {
             drawerTab: win.drawerTab
             enjoyMode: win.enjoyMode
             onToggleLyrics: win.toggleDrawer("lyrics")
-            onToggleQueue: win.toggleDrawer("queue")
+            onToggleListening: win.toggleDrawer("listening")
             onToggleEnjoyMode: win.enjoyMode = !win.enjoyMode
             onToggleMiniPlayer: win.setMiniMode(true)
             onCoverClicked: win.enjoyMode = true
+            onArtistClicked: (name) => win.openArtist(name)
         }
     }
 

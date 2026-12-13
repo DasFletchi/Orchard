@@ -1,6 +1,8 @@
 #include "AppController.h"
 
+#include <QDateTime>
 #include <QDir>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRandomGenerator>
@@ -139,6 +141,22 @@ AppController::AppController(QObject* parent)
       player_->setLicenseVariantHint(cfg.value(QStringLiteral("licenseVariant")).toInt(-1));
     }
   }
+
+  // Recently played survives a restart; it is the same store the settings use.
+  if (const auto historyStr = cache_->get(QStringLiteral("history:list"))) {
+    for (const auto& entry : QJsonDocument::fromJson(historyStr->toUtf8()).array()) {
+      history_.push_back(entry.toObject().toVariantMap());
+    }
+  }
+
+  // Likes and dislikes are kept locally too, so the Liked page works before
+  // (and without) an Apple Music round trip.
+  if (const auto ratingsStr = cache_->get(QStringLiteral("ratings:list"))) {
+    for (const auto& entry : QJsonDocument::fromJson(ratingsStr->toUtf8()).array()) {
+      ratingEntries_.push_back(entry.toObject().toVariantMap());
+    }
+  }
+  rebuildRatings();
 
   connect(tokens_, &TokenStore::credentialsChanged, this, [this]() {
     sessionRecoveryInFlight_ = false;
@@ -368,6 +386,43 @@ AppController::AppController(QObject* parent)
                 toVariantList(res.playlists, [](const auto& p) { return collectionToMap(p); });
             mergeLocalSearchHits();
           });
+
+  connect(api_, &AppleMusicClient::artistLoaded, this,
+          [this](const QString& name, const ArtistProfile& profile) {
+            // A slow answer for a band the user already left must not replace
+            // the page that is open now.
+            if (artistProfile_.value(QStringLiteral("name")).toString() != name) return;
+            QVariantMap page = artistProfile_;
+            page[QStringLiteral("found")] = profile.found;
+            page[QStringLiteral("loading")] = false;
+            page[QStringLiteral("error")] = false;
+            if (!profile.bio.isEmpty()) page[QStringLiteral("bio")] = profile.bio;
+            if (!profile.genre.isEmpty()) page[QStringLiteral("genre")] = profile.genre;
+            if (!profile.origin.isEmpty()) page[QStringLiteral("origin")] = profile.origin;
+            if (!profile.artworkUrl.isEmpty()) {
+              page[QStringLiteral("artworkUrl")] = profile.artworkUrl;
+              page[QStringLiteral("bgColor")] = profile.bgColorHex;
+            }
+            if (!profile.albums.isEmpty()) {
+              page[QStringLiteral("albums")] =
+                  toVariantList(profile.albums, [](const auto& c) { return collectionToMap(c); });
+            }
+            if (!profile.topSongs.isEmpty()) {
+              page[QStringLiteral("songs")] =
+                  toVariantList(profile.topSongs, [](const auto& t) { return trackToMap(t); });
+            }
+            artistProfile_ = page;
+            emit artistProfileChanged();
+          });
+
+  connect(api_, &AppleMusicClient::artistFailed, this, [this](const QString& name) {
+    if (artistProfile_.value(QStringLiteral("name")).toString() != name) return;
+    artistProfile_[QStringLiteral("loading")] = false;
+    artistProfile_[QStringLiteral("error")] =
+        artistProfile_.value(QStringLiteral("songs")).toList().isEmpty() &&
+        artistProfile_.value(QStringLiteral("albums")).toList().isEmpty();
+    emit artistProfileChanged();
+  });
 
   connect(api_, &AppleMusicClient::lyricsLoaded, this,
           [this](const QString& trackId, const QVector<LyricLine>& lines, bool isSynced) {
@@ -616,6 +671,12 @@ void AppController::setManualUserToken(const QString& token) {
 
 void AppController::clearAccountState() {
   player_->stop();
+  // Listening history belongs to the account that produced it.
+  if (!history_.isEmpty()) {
+    history_.clear();
+    saveHistory();
+    emit historyChanged();
+  }
 
   songsLoaded_ = false;
   songsLoading_ = false;
@@ -1067,6 +1128,188 @@ void AppController::jumpToQueueIndex(int index) {
   }
 }
 
+void AppController::openArtist(const QString& name) {
+  const QString clean = name.trimmed();
+  if (clean.isEmpty()) return;
+
+  // The library answers instantly, so the page is never empty while the
+  // catalog request runs. The catalog answer replaces both lists when it has
+  // richer data (bio, full discography).
+  const QString wanted = clean.toCaseFolded();
+  QVariantList songs;
+  QVariantList albums;
+  for (const auto& value : librarySongs_) {
+    const QVariantMap track = value.toMap();
+    if (track.value(QStringLiteral("artist")).toString().trimmed().toCaseFolded() == wanted) {
+      songs.push_back(track);
+    }
+  }
+  for (const auto& value : libraryAlbums_) {
+    const QVariantMap album = value.toMap();
+    if (album.value(QStringLiteral("subtitle")).toString().trimmed().toCaseFolded() == wanted) {
+      albums.push_back(album);
+    }
+  }
+
+  QString artwork;
+  QString bgColor;
+  const auto takeArt = [&artwork, &bgColor](const QVariantMap& item) {
+    if (artwork.isEmpty()) artwork = item.value(QStringLiteral("artworkUrl")).toString();
+    if (bgColor.isEmpty()) bgColor = item.value(QStringLiteral("bgColor")).toString();
+  };
+  for (const auto& value : albums) takeArt(value.toMap());
+  for (const auto& value : songs) takeArt(value.toMap());
+
+  artistProfile_ = QVariantMap{
+      {QStringLiteral("name"), clean},
+      {QStringLiteral("found"), false},
+      {QStringLiteral("loading"), true},
+      {QStringLiteral("error"), false},
+      {QStringLiteral("artworkUrl"), artwork},
+      {QStringLiteral("artworkSmallUrl"), artwork},
+      {QStringLiteral("bgColor"), bgColor},
+      {QStringLiteral("bio"), QString()},
+      {QStringLiteral("genre"), QString()},
+      {QStringLiteral("origin"), QString()},
+      {QStringLiteral("songs"), songs},
+      {QStringLiteral("albums"), albums},
+  };
+  emit artistProfileChanged();
+
+  QTimer::singleShot(12000, this, [this, clean]() {
+    if (artistProfile_.value(QStringLiteral("name")).toString() != clean) return;
+    if (!artistProfile_.value(QStringLiteral("loading")).toBool()) return;
+    artistProfile_[QStringLiteral("loading")] = false;
+    artistProfile_[QStringLiteral("error")] =
+        artistProfile_.value(QStringLiteral("songs")).toList().isEmpty() &&
+        artistProfile_.value(QStringLiteral("albums")).toList().isEmpty();
+    emit artistProfileChanged();
+  });
+
+  api_->fetchArtist(clean);
+}
+
+void AppController::notePlayed(const QVariantMap& track) {
+  const QString id = track.value(QStringLiteral("id")).toString();
+  if (id.isEmpty()) return;
+
+  QVariantMap entry = track;
+  entry[QStringLiteral("playedAt")] = QDateTime::currentSecsSinceEpoch();
+
+  // Newest first, one entry per track, so a short repeat does not flood the
+  // list and the last distinct songs stay reachable.
+  QVariantList next;
+  next.push_back(entry);
+  for (const auto& value : history_) {
+    const QVariantMap known = value.toMap();
+    if (known.value(QStringLiteral("id")).toString() == id) continue;
+    next.push_back(known);
+    if (next.size() >= 60) break;
+  }
+  history_ = std::move(next);
+  emit historyChanged();
+  saveHistory();
+}
+
+void AppController::saveHistory() {
+  QJsonArray array;
+  for (const auto& value : history_) {
+    array.append(QJsonObject::fromVariantMap(value.toMap()));
+  }
+  cache_->put(QStringLiteral("history:list"),
+              QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact)));
+}
+
+void AppController::clearHistory() {
+  if (history_.isEmpty()) return;
+  history_.clear();
+  emit historyChanged();
+  saveHistory();
+}
+
+// A library item and its catalog twin must share one rating: the catalog id is
+// the common identity, the library id only exists in one direction.
+static QString ratingIdentity(const QVariantMap& item) {
+  const QString catalogId = item.value(QStringLiteral("catalogId")).toString();
+  return catalogId.isEmpty() ? item.value(QStringLiteral("id")).toString() : catalogId;
+}
+
+void AppController::rateTrack(const QVariantMap& track, int value) {
+  applyRating(QStringLiteral("track"), track, value);
+}
+
+void AppController::rateAlbum(const QVariantMap& collection, int value) {
+  applyRating(QStringLiteral("album"), collection, value);
+}
+
+void AppController::applyRating(const QString& kind, const QVariantMap& item, int value) {
+  const QString id = ratingIdentity(item);
+  if (id.isEmpty()) return;
+
+  const int next = std::clamp(value, -1, 1);
+  QVariantList entries;
+  entries.reserve(ratingEntries_.size() + 1);
+  for (const auto& stored : ratingEntries_) {
+    const QVariantMap entry = stored.toMap();
+    const bool same = entry.value(QStringLiteral("ratingKind")).toString() == kind &&
+                      ratingIdentity(entry) == id;
+    if (!same) entries.push_back(entry);
+  }
+  if (next != 0) {
+    QVariantMap entry = item;
+    entry[QStringLiteral("ratingKind")] = kind;
+    entry[QStringLiteral("value")] = next;
+    entry[QStringLiteral("savedAt")] = QDateTime::currentSecsSinceEpoch();
+    entries.prepend(entry);
+  }
+  ratingEntries_ = std::move(entries);
+  rebuildRatings();
+  saveRatings();
+
+  // Prefer the catalog endpoint whenever the item has a catalog id; the
+  // library- endpoint is only the fallback for items that never left the
+  // library.
+  const bool libraryOnly =
+      item.value(QStringLiteral("isLibrary")).toBool() &&
+      item.value(QStringLiteral("catalogId")).toString().isEmpty();
+  api_->setRating(kind == QLatin1String("track") ? QStringLiteral("songs")
+                                                 : QStringLiteral("albums"),
+                  id, libraryOnly, next);
+}
+
+void AppController::rebuildRatings() {
+  QVariantMap ratings;
+  QVariantList tracks;
+  QVariantList albums;
+  for (const auto& stored : ratingEntries_) {
+    const QVariantMap entry = stored.toMap();
+    const QString kind = entry.value(QStringLiteral("ratingKind")).toString();
+    const QString id = ratingIdentity(entry);
+    const int value = entry.value(QStringLiteral("value")).toInt();
+    if (kind.isEmpty() || id.isEmpty() || value == 0) continue;
+    ratings[kind + QLatin1Char(':') + id] = value;
+    if (value != 1) continue;
+    if (kind == QLatin1String("track")) {
+      tracks.push_back(entry);
+    } else {
+      albums.push_back(entry);
+    }
+  }
+  ratings_ = std::move(ratings);
+  likedTracks_ = std::move(tracks);
+  likedAlbums_ = std::move(albums);
+  emit ratingsChanged();
+}
+
+void AppController::saveRatings() {
+  QJsonArray array;
+  for (const auto& stored : ratingEntries_) {
+    array.append(QJsonObject::fromVariantMap(stored.toMap()));
+  }
+  cache_->put(QStringLiteral("ratings:list"),
+              QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact)));
+}
+
 void AppController::restartLoadedTrack() {
   // After the queue ends or a manual stop the track stays loaded, but the
   // engine is in Stopped and togglePlayPause() cannot leave that state.
@@ -1125,6 +1368,7 @@ void AppController::startQueueIndex(int idx) {
   // While the last buffered song plays, fetch the next slice of the station.
   if (stationMode_ && queueIndex_ + 1 >= queue_.size()) requestStationTracks();
   api_->fetchLyrics(catId);
+  notePlayed(currentTrack_);
   mpris_->notifyTrackChanged();
   syncDiscord();
 }

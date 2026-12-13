@@ -13,6 +13,7 @@ Rectangle {
 
     signal playClicked()
     signal queueAddClicked()
+    signal artistClicked(string name)
 
     width: parent ? parent.width : 400
     height: showCover ? 52 : 44
@@ -22,6 +23,9 @@ Rectangle {
     Behavior on color { ColorAnimation { duration: 90 } }
 
     RowLayout {
+        // Above the row-wide click area, so the artist name inside it can take
+        // its own clicks. Items without a handler still pass clicks through.
+        z: 2
         anchors.fill: parent
         anchors.leftMargin: 12
         anchors.rightMargin: 12
@@ -79,11 +83,24 @@ Rectangle {
                 elide: Text.ElideRight
             }
             Text {
+                id: artistLine
                 Layout.fillWidth: true
                 text: root.trackData.artist || ""
-                color: Theme.textMuted
+                color: artistHover.hovered && text !== "" ? Theme.text : Theme.textMuted
                 font.pixelSize: 13
+                font.underline: artistHover.hovered && text !== ""
                 elide: Text.ElideRight
+
+                HoverHandler {
+                    id: artistHover
+                    enabled: artistLine.text !== ""
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: artistLine.text !== ""
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.artistClicked(artistLine.text)
+                }
             }
         }
 
@@ -96,6 +113,14 @@ Rectangle {
             color: Theme.textMuted
             font.pixelSize: 13
             elide: Text.ElideRight
+        }
+
+        // Like / dislike on hover, where there is room for them.
+        RatingButtons {
+            visible: (hover.hovered || root.activeFocus) && root.width > 640
+            item: root.trackData
+            kind: "track"
+            iconSize: 13
         }
 
         // Quick +Queue button on hover or keyboard focus
@@ -133,7 +158,9 @@ Rectangle {
 
     MouseArea {
         anchors.fill: parent
-        anchors.rightMargin: hover.hovered || root.activeFocus || queueBtn.activeFocus ? 74 : 0
+        anchors.rightMargin: hover.hovered || root.activeFocus || queueBtn.activeFocus
+                             ? (root.width > 640 ? 134 : 74)
+                             : 0
         cursorShape: Qt.PointingHandCursor
         onClicked: root.playClicked()
     }

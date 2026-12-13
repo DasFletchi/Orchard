@@ -8,6 +8,7 @@ Flickable {
     id: root
     signal collectionOpened(var collection)
     signal collectionPlayNow(var collection)
+    signal artistOpened(string name)
 
     contentWidth: width
     contentHeight: col.implicitHeight + 48
@@ -97,6 +98,7 @@ Flickable {
                         isPlaying: app.isPlaying
                         onPlayClicked: app.playTrackFromList(app.searchTracks, index)
                         onQueueAddClicked: app.addToQueue(modelData)
+                        onArtistClicked: (name) => root.artistOpened(name)
                     }
                 }
             }

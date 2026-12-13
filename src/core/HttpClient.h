@@ -37,6 +37,15 @@ class HttpClient {
                                const std::string& jsonBody,
                                const HeaderList& headers = {},
                                const std::atomic<bool>* cancelFlag = nullptr);
+
+  static HttpResponse putJson(const std::string& url,
+                              const std::string& jsonBody,
+                              const HeaderList& headers = {},
+                              const std::atomic<bool>* cancelFlag = nullptr);
+
+  static HttpResponse del(const std::string& url,
+                          const HeaderList& headers = {},
+                          const std::atomic<bool>* cancelFlag = nullptr);
 };
 
 }  // namespace orchard

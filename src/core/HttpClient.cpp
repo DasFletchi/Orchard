@@ -87,6 +87,7 @@ int progressCallback(void* clientp, curl_off_t, curl_off_t, curl_off_t, curl_off
 }
 
 HttpResponse performRequest(const std::string& url,
+                            const std::string& method,
                             const std::string* postBody,
                             const HttpClient::HeaderList& headers,
                             const std::atomic<bool>* cancelFlag,
@@ -144,9 +145,17 @@ HttpResponse performRequest(const std::string& url,
   }
 
   if (postBody) {
-    curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    // POST is curl's own mode; PUT and PATCH need an explicit method so the
+    // body is still sent with the right verb.
+    if (method == "POST") {
+      curl_easy_setopt(curl, CURLOPT_POST, 1L);
+    } else {
+      curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method.c_str());
+    }
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, postBody->c_str());
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(postBody->size()));
+  } else if (method != "GET") {
+    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method.c_str());
   }
 
   const CURLcode rc = curl_easy_perform(curl);
@@ -167,14 +176,28 @@ HttpResponse HttpClient::get(const std::string& url,
                              bool hasRange,
                              uint64_t rangeOffset,
                              uint64_t rangeLength) {
-  return performRequest(url, nullptr, headers, cancelFlag, hasRange, rangeOffset, rangeLength);
+  return performRequest(url, "GET", nullptr, headers, cancelFlag, hasRange, rangeOffset,
+                        rangeLength);
 }
 
 HttpResponse HttpClient::postJson(const std::string& url,
                                   const std::string& jsonBody,
                                   const HeaderList& headers,
                                   const std::atomic<bool>* cancelFlag) {
-  return performRequest(url, &jsonBody, headers, cancelFlag, false, 0, 0);
+  return performRequest(url, "POST", &jsonBody, headers, cancelFlag, false, 0, 0);
+}
+
+HttpResponse HttpClient::putJson(const std::string& url,
+                                 const std::string& jsonBody,
+                                 const HeaderList& headers,
+                                 const std::atomic<bool>* cancelFlag) {
+  return performRequest(url, "PUT", &jsonBody, headers, cancelFlag, false, 0, 0);
+}
+
+HttpResponse HttpClient::del(const std::string& url,
+                             const HeaderList& headers,
+                             const std::atomic<bool>* cancelFlag) {
+  return performRequest(url, "DELETE", nullptr, headers, cancelFlag, false, 0, 0);
 }
 
 }  // namespace orchard
