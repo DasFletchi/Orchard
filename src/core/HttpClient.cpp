@@ -113,9 +113,15 @@ HttpResponse performRequest(const std::string& url,
   curl_easy_setopt(curl, CURLOPT_MAXCONNECTS, 8L);
   curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
   // A stalled request must not keep a cancelled playback worker alive for
-  // long: the UI joins that worker when the user switches tracks.
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 12L);
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
+  // long: the cancellation callback aborts it. The total timeout is only the
+  // last resort for a server that never answers, so it is generous enough for
+  // a slow mobile link; low-speed detection aborts a truly dead transfer much
+  // sooner. The old 12 s cap turned a short Wi-Fi drop in the middle of a
+  // song into a failed segment and stopped playback.
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
+  curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+  curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 10L);
   curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
   curl_easy_setopt(curl, CURLOPT_USERAGENT,
                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "

@@ -25,7 +25,7 @@ Window {
     readonly property bool isCompact: width >= 560 && width < 920
     readonly property bool isWide: width >= 920
 
-    property string currentPage: "library"   // "library" | "discover" | "songs" | "liked" | "artists" | "artist" | "album" | "category" | "search"
+    property string currentPage: "library"   // "library" | "discover" | "songs" | "liked" | "artist" | "album" | "category" | "search"
     property var navHistory: []
     property string drawerTab: ""            // "" | "lyrics" | "listening"
     property bool enjoyMode: false
@@ -40,7 +40,6 @@ Window {
     property bool categoryPageLoaded: false
     property bool searchPageLoaded: false
     property bool likedPageLoaded: false
-    property bool artistsPageLoaded: false
     property bool artistPageLoaded: false
     property bool enjoyLoaded: false
     property bool settingsLoaded: false
@@ -52,7 +51,6 @@ Window {
         else if (currentPage === "category") categoryPageLoaded = true
         else if (currentPage === "search") searchPageLoaded = true
         else if (currentPage === "liked") likedPageLoaded = true
-        else if (currentPage === "artists") artistsPageLoaded = true
         else if (currentPage === "artist") artistPageLoaded = true
     }
     onEnjoyModeChanged: if (enjoyMode) enjoyLoaded = true
@@ -140,14 +138,10 @@ Window {
     function openArtist(name) {
         if (!name) return
         app.openArtist(name)
-        // Another band opened from inside an artist page replaces the profile
-        // in place; the artists index stays the page Back returns to.
-        if (currentPage === "artist") {
-            if (navHistory.length === 0 || navHistory[navHistory.length - 1] !== "artists")
-                navHistory = navHistory.concat(["artists"])
-            return
-        }
-        navigateTo("artist")
+        // Artist pages have no index page of their own. Opening another artist
+        // from inside one replaces the profile in place, so Back still returns
+        // to the album, search result or list the first page came from.
+        if (currentPage !== "artist") navigateTo("artist")
     }
 
     function toggleDrawer(tab) {
@@ -178,7 +172,7 @@ Window {
         return f === null || f === win.contentItem
                 || f === discoverLoader || f === songsLoader || f === albumLoader
                 || f === categoryLoader || f === searchLoader || f === enjoyLoader
-                || f === artistsLoader || f === artistLoader || f === likedLoader
+                || f === artistLoader || f === likedLoader
     }
 
     function setMiniMode(enabled) {
@@ -265,11 +259,11 @@ Window {
                     Layout.preferredWidth: win.isCompact ? 56 : 212
                     compactRail: win.isCompact
                     activeNav: {
-                        if (win.currentPage === "artist") return "artists"
+                        // An artist page belongs to no sidebar section.
+                        if (win.currentPage === "artist") return ""
                         if (win.currentPage === "album" && win.navHistory.length > 0) {
                             const previous = win.navHistory[win.navHistory.length - 1]
                             if (previous === "category") return "discover"
-                            if (previous === "artist") return "artists"
                             return "library"
                         }
                         return win.currentPage === "category" ? "discover" : win.currentPage
@@ -351,12 +345,25 @@ Window {
                                             text = ""
                                             focus = false
                                         }
+                                        // Typing a full artist name and pressing
+                                        // Enter goes straight to the artist page.
+                                        Keys.onReturnPressed: {
+                                            const query = text.trim().toLowerCase()
+                                            if (query === "") return
+                                            const hits = app.searchArtists || []
+                                            for (let i = 0; i < hits.length; ++i) {
+                                                if (String(hits[i].name || "").trim().toLowerCase() === query) {
+                                                    win.openArtist(hits[i].name)
+                                                    return
+                                                }
+                                            }
+                                        }
 
                                         Text {
                                             anchors.fill: parent
                                             verticalAlignment: Text.AlignVCenter
                                             visible: searchBox.text === ""
-                                            text: win.isTiny ? "Search…" : "Search songs, albums, playlists… (Ctrl+K)"
+                                            text: win.isTiny ? "Search…" : "Search songs, albums, artists, playlists… (Ctrl+K)"
                                             color: Theme.textDim
                                             font.pixelSize: 13
                                             elide: Text.ElideRight
@@ -435,7 +442,6 @@ Window {
                                     { id: "library", label: "Library" },
                                     { id: "songs", label: "Songs" },
                                     { id: "liked", label: "Liked" },
-                                    { id: "artists", label: "Artists" },
                                     { id: "discover", label: "Discover" }
                                 ]
                                 delegate: Rectangle {
@@ -444,8 +450,6 @@ Window {
                                     height: 28
                                     radius: 5
                                     readonly property bool act: win.currentPage === modelData.id
-                                                                 || (modelData.id === "artists"
-                                                                     && win.currentPage === "artist")
                                     color: act ? Theme.surfaceActive : "transparent"
                                     activeFocusOnTab: true
                                     Text {
@@ -548,19 +552,6 @@ Window {
                         }
 
                         Loader {
-                            id: artistsLoader
-                            anchors.fill: parent
-                            active: win.artistsPageLoaded
-                            visible: win.currentPage === "artists"
-                            enabled: visible
-                            focus: visible
-                            source: "views/ArtistsView.qml"
-                            onLoaded: item.artistOpened.connect(function(name) {
-                                win.openArtist(name)
-                            })
-                        }
-
-                        Loader {
                             id: artistLoader
                             anchors.fill: parent
                             active: win.artistPageLoaded
@@ -568,14 +559,9 @@ Window {
                             enabled: visible
                             focus: visible
                             source: "views/ArtistView.qml"
-                            onLoaded: {
-                                item.albumOpened.connect(function(col) {
-                                    win.openCollectionItem(col)
-                                })
-                                item.artistOpened.connect(function(name) {
-                                    win.openArtist(name)
-                                })
-                            }
+                            onLoaded: item.albumOpened.connect(function(col) {
+                                win.openCollectionItem(col)
+                            })
                         }
 
                         Loader {

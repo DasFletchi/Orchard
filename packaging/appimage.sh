@@ -114,7 +114,7 @@ mkdir -p "$TMP/probe"
 if ! ( cd "$TMP/probe" && "$TMP/Orchard.AppImage" --appimage-extract usr/bin/orchard \
          >/dev/null 2>&1 && [ -x squashfs-root/usr/bin/orchard ] ); then
   echo "appimage: $RUNTIME cannot read the packed $COMP image;" \
-       "rebuild with APPIMAGE_COMP=zstd" >&2
+       "use a runtime that supports $COMP (appimagetool embeds one)" >&2
   exit 1
 fi
 

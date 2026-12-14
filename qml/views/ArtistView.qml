@@ -7,22 +7,25 @@ import "../components"
 Item {
     id: root
     signal albumOpened(var collection)
-    signal artistOpened(string name)
 
     readonly property var profile: app.artistProfile || ({})
     readonly property var songs: profile.songs || []
     readonly property var albums: profile.albums || []
+    // The catalog's chart arrives separately from the playable list. Until it
+    // does, the library seed keeps the column filled instead of blank.
+    readonly property var chartSongs: profile.topSongs || []
     readonly property bool loading: profile.loading === true
     readonly property bool failed: profile.error === true
-    readonly property bool narrow: width < 720
+    readonly property bool wide: width >= 880
     readonly property string tint: profile.bgColor || ""
+    readonly property var topSongs: chartSongs.length > 0 ? chartSongs.slice(0, 10)
+                                                         : songs.slice(0, 10)
 
-    readonly property int contentMargin: 24
-    readonly property int contentWidth: Math.max(0, width - contentMargin * 2)
-    readonly property int albumColumns: Math.max(2, Math.floor(contentWidth / 168))
-    readonly property int albumWidth: Math.max(96, Math.floor(
-        (contentWidth - (albumColumns - 1) * 16) / albumColumns))
-    readonly property var topSongs: songs.slice(0, 10)
+    readonly property int sideMargin: width < 480 ? 16 : 24
+    readonly property int contentWidth: Math.max(0, Math.min(980, width - sideMargin * 2))
+    readonly property int contentX: Math.round((width - contentWidth) / 2)
+    readonly property int avatarSize: wide ? 176 : (width < 420 ? 120 : 148)
+    readonly property int columnGap: 36
 
     function metaLine() {
         return [root.profile.genre, root.profile.origin].filter(Boolean).join(" · ")
@@ -35,21 +38,200 @@ Item {
         return parts.join(" · ")
     }
 
-    // Cover-tinted hero light. It fades into the page, so the portrait and the
-    // name stay the only loud elements.
+    // One row of the popular chart. The big rank and the missing album column
+    // separate it from the plain playlist rows used on album pages.
+    component ChartRow: Rectangle {
+        id: row
+        property var trackData: ({})
+        property int rank: 1
+        property bool current: false
+        signal played()
+
+        width: parent ? parent.width : 420
+        height: 54
+        radius: Theme.radiusSm
+        color: rowHover.hovered || row.activeFocus ? Theme.surfaceHover : "transparent"
+        activeFocusOnTab: true
+        Behavior on color { ColorAnimation { duration: 90 } }
+
+        RowLayout {
+            // Above the row-wide click area, so the rating buttons inside it
+            // keep their own clicks. Same layering as TrackRow.
+            z: 2
+            anchors.fill: parent
+            anchors.leftMargin: 6
+            anchors.rightMargin: 10
+            spacing: 12
+
+            Text {
+                Layout.preferredWidth: 26
+                horizontalAlignment: Text.AlignHCenter
+                text: row.rank
+                color: row.current ? Theme.accentText : Theme.textDim
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+                font.features: ({ "tnum": 1 })
+            }
+
+            CoverArt {
+                Layout.preferredWidth: 38
+                Layout.preferredHeight: 38
+                cornerRadius: 6
+                animated: false
+                source: row.trackData.artworkUrl || ""
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 80
+                spacing: 1
+
+                Text {
+                    Layout.fillWidth: true
+                    text: row.trackData.title || ""
+                    color: row.current ? Theme.accentText : Theme.text
+                    font.pixelSize: 13
+                    font.weight: row.current ? Font.DemiBold : Font.Medium
+                    elide: Text.ElideRight
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: row.trackData.album || ""
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                    elide: Text.ElideRight
+                }
+            }
+
+            RatingButtons {
+                visible: (rowHover.hovered || row.activeFocus) && row.width > 520
+                item: row.trackData
+                kind: "track"
+                iconSize: 13
+            }
+
+            Text {
+                Layout.preferredWidth: 42
+                horizontalAlignment: Text.AlignRight
+                text: app.formatTime(row.trackData.durationMs || 0)
+                color: Theme.textMuted
+                font.pixelSize: 13
+                font.features: ({ "tnum": 1 })
+            }
+        }
+
+        HoverHandler { id: rowHover }
+
+        HoverWarm {
+            hovered: rowHover.hovered
+            ready: !!(row.trackData && row.trackData.id)
+            onWarmed: app.prefetchTrack(row.trackData)
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: row.played()
+        }
+
+        Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                row.played()
+                event.accepted = true
+            }
+        }
+
+        FocusRing { target: row; targetRadius: row.radius }
+    }
+
+    // Discography entry: a wide row with the cover on the left. Album pages
+    // use a cover grid, so the two surfaces do not look the same.
+    component AlbumRow: Rectangle {
+        id: albumRow
+        property var album: ({})
+
+        width: parent ? parent.width : 320
+        height: 64
+        radius: Theme.radiusSm
+        color: albumHover.hovered || albumRow.activeFocus ? Theme.surfaceHover : "transparent"
+        activeFocusOnTab: true
+        Behavior on color { ColorAnimation { duration: 90 } }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 6
+            anchors.rightMargin: 8
+            spacing: 12
+
+            CoverArt {
+                Layout.preferredWidth: 48
+                Layout.preferredHeight: 48
+                cornerRadius: 6
+                animated: false
+                source: albumRow.album.artworkSmallUrl || albumRow.album.artworkUrl || ""
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 80
+                spacing: 1
+
+                Text {
+                    Layout.fillWidth: true
+                    text: albumRow.album.title || ""
+                    color: Theme.text
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: [albumRow.album.releaseYear, albumRow.album.genre].filter(Boolean).join(" · ")
+                    visible: text !== ""
+                    color: Theme.textMuted
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+            }
+
+            VectorIcon {
+                Layout.preferredWidth: 14
+                Layout.preferredHeight: 14
+                iconColor: albumHover.hovered ? Theme.text : Theme.textDim
+                pathData: "M9 18l6-6-6-6"
+            }
+        }
+
+        HoverHandler { id: albumHover }
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.albumOpened(albumRow.album)
+        }
+        Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                root.albumOpened(albumRow.album)
+                event.accepted = true
+            }
+        }
+        FocusRing { target: albumRow; targetRadius: albumRow.radius }
+    }
+
+    // Cover-tinted light behind the portrait. It fades into the page, so the
+    // round portrait and the name stay the only loud elements.
     Rectangle {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: Math.min(460, parent.height * 0.72)
-        opacity: root.tint !== "" ? 0.30 : 0.0
+        height: Math.min(520, parent.height * 0.74)
+        opacity: root.tint !== "" ? 0.22 : 0.0
         Behavior on opacity { NumberAnimation { duration: 400 } }
         gradient: Gradient {
             GradientStop {
                 position: 0.0
-                color: root.tint !== "" ? root.tint : Theme.surface
+                color: root.tint !== "" ? root.tint : Theme.bg
             }
-            GradientStop { position: 0.62; color: Theme.bg }
+            GradientStop { position: 1.0; color: Theme.bg }
         }
     }
 
@@ -57,283 +239,314 @@ Item {
         id: scroll
         anchors.fill: parent
         contentWidth: width
-        contentHeight: col.implicitHeight + root.contentMargin * 2
+        contentHeight: page.height + 56
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: AppScrollBar { orientation: Qt.Vertical }
 
-        ColumnLayout {
-            id: col
-            x: root.contentMargin
-            y: root.contentMargin
+        Column {
+            id: page
+            x: root.contentX
+            y: 28
             width: root.contentWidth
             spacing: 30
 
-            // HERO -----------------------------------------------------------------
-            GridLayout {
-                Layout.fillWidth: true
-                columns: root.narrow ? 1 : 2
-                columnSpacing: 28
-                rowSpacing: 18
+            // HERO -------------------------------------------------------------
+            Column {
+                id: hero
+                width: parent.width
+                spacing: 7
 
-                CoverArt {
-                    id: portrait
-                    readonly property int size: root.narrow
-                        ? Math.min(140, Math.round(root.width * 0.36))
-                        : Math.max(160, Math.min(248, Math.round(root.height * 0.30)))
-                    Layout.preferredWidth: size
-                    Layout.preferredHeight: size
-                    Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
-                    cornerRadius: 14
-                    source: root.profile.artworkUrl || ""
+                Item {
+                    width: parent.width
+                    height: root.avatarSize + 24
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: root.avatarSize + 26
+                        height: width
+                        radius: width / 2
+                        color: root.tint !== "" ? root.tint : Theme.surface
+                        opacity: 0.24
+                    }
+
+                    ArtistAvatar {
+                        anchors.centerIn: parent
+                        width: root.avatarSize
+                        height: root.avatarSize
+                        // A round portrait is the strongest difference from
+                        // the square album header.
+                        source: root.profile.artworkUrl || ""
+                    }
                 }
 
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.alignment: root.narrow ? Qt.AlignHCenter : Qt.AlignVCenter
-                    spacing: 6
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "ARTIST"
+                    color: Theme.textDim
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 2.2
+                }
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: root.profile.name || "Artist"
+                    color: Theme.text
+                    font.pixelSize: root.wide ? 42 : (root.width < 420 ? 28 : 34)
+                    font.weight: Font.Bold
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    visible: root.metaLine() !== ""
+                    text: root.metaLine()
+                    color: Theme.textMuted
+                    font.pixelSize: 14
+                    elide: Text.ElideRight
+                }
+
+                Item {
+                    width: parent.width
+                    height: bioText.implicitHeight + (bioText.visible ? 6 : 0)
+                    visible: (root.profile.bio || "") !== ""
 
                     Text {
-                        Layout.fillWidth: true
-                        horizontalAlignment: root.narrow ? Text.AlignHCenter : Text.AlignLeft
-                        text: "ARTIST"
-                        color: Theme.textDim
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: 1.6
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        horizontalAlignment: root.narrow ? Text.AlignHCenter : Text.AlignLeft
-                        text: root.profile.name || "Artist"
-                        color: Theme.text
-                        font.pixelSize: root.narrow ? 26 : Math.max(28, Math.min(40, root.width * 0.038))
-                        font.weight: Font.Bold
-                        wrapMode: Text.WordWrap
-                        maximumLineCount: 2
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        horizontalAlignment: root.narrow ? Text.AlignHCenter : Text.AlignLeft
-                        visible: root.metaLine() !== ""
-                        text: root.metaLine()
-                        color: Theme.textMuted
-                        font.pixelSize: 15
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        Layout.topMargin: root.profile.bio ? 6 : 0
-                        Layout.maximumWidth: 620
-                        Layout.alignment: root.narrow ? Qt.AlignHCenter : Qt.AlignLeft
-                        horizontalAlignment: root.narrow ? Text.AlignHCenter : Text.AlignLeft
-                        visible: (root.profile.bio || "") !== ""
+                        id: bioText
+                        width: Math.min(parent.width, 640)
+                        anchors.horizontalCenter: parent.horizontalCenter
                         text: root.profile.bio || ""
                         color: Theme.textMuted
                         font.pixelSize: 13
-                        lineHeight: 1.35
+                        lineHeight: 1.4
+                        horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
-                        maximumLineCount: root.narrow ? 4 : 5
+                        maximumLineCount: root.wide ? 5 : 4
                         elide: Text.ElideRight
                     }
+                }
 
-                    Text {
-                        Layout.fillWidth: true
-                        horizontalAlignment: root.narrow ? Text.AlignHCenter : Text.AlignLeft
-                        visible: root.statsLine() !== ""
-                        text: root.statsLine()
-                        color: Theme.textDim
-                        font.pixelSize: 13
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    visible: root.statsLine() !== ""
+                    text: root.statsLine()
+                    color: Theme.textDim
+                    font.pixelSize: 13
+                }
+
+                Row {
+                    id: actions
+                    x: Math.round((parent.width - width) / 2)
+                    spacing: 12
+
+                    Rectangle {
+                        id: playBtn
+                        enabled: root.songs.length > 0
+                        implicitWidth: playLabel.implicitWidth + 38
+                        height: 36
+                        radius: 18
+                        opacity: enabled ? 1.0 : 0.45
+                        color: playHover.hovered && enabled ? Theme.accentFillHover : Theme.accentFill
+                        activeFocusOnTab: enabled
+
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 7
+                            VectorIcon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 12
+                                height: 12
+                                filled: true
+                                iconColor: Theme.text
+                                pathData: "M6 4l14 8-14 8z"
+                            }
+                            Text {
+                                id: playLabel
+                                text: "Play"
+                                color: Theme.text
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                        HoverHandler { id: playHover }
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: playBtn.enabled
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: app.playTrackFromList(root.songs, 0)
+                        }
+                        Keys.onPressed: (event) => {
+                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                app.playTrackFromList(root.songs, 0)
+                                event.accepted = true
+                            }
+                        }
+                        FocusRing {
+                            target: playBtn
+                            targetRadius: playBtn.radius
+                            ringColor: Theme.focusRingOnAccent
+                        }
                     }
 
-                    RowLayout {
-                        Layout.topMargin: 10
-                        Layout.alignment: root.narrow ? Qt.AlignHCenter : Qt.AlignLeft
-                        spacing: 12
+                    Rectangle {
+                        id: shuffleBtn
+                        enabled: root.songs.length > 1
+                        implicitWidth: shuffleLabel.implicitWidth + 34
+                        height: 36
+                        radius: 18
+                        opacity: enabled ? 1.0 : 0.45
+                        color: shuffleHover.hovered && enabled ? Theme.surfaceHover : Theme.surface
+                        border.width: 1
+                        border.color: Theme.border
+                        activeFocusOnTab: enabled
 
-                        Rectangle {
-                            id: playBtn
-                            enabled: root.songs.length > 0
-                            implicitWidth: playLabel.implicitWidth + 30
-                            height: 34
-                            radius: Theme.radiusSm
-                            opacity: enabled ? 1.0 : 0.45
-                            color: playHover.hovered && enabled ? Theme.accentFillHover : Theme.accentFill
-                            activeFocusOnTab: enabled
-                            RowLayout {
-                                anchors.centerIn: parent
-                                spacing: 7
-                                VectorIcon {
-                                    width: 12
-                                    height: 12
-                                    filled: true
-                                    iconColor: Theme.text
-                                    pathData: "M6 4l14 8-14 8z"
-                                }
-                                Text {
-                                    id: playLabel
-                                    text: "Play"
-                                    color: Theme.text
-                                    font.pixelSize: 13
-                                    font.weight: Font.DemiBold
-                                }
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 7
+                            VectorIcon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 12
+                                height: 12
+                                iconColor: Theme.text
+                                pathData: "M16 3h5v5 M4 20L21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5"
                             }
-                            HoverHandler { id: playHover }
-                            MouseArea {
-                                anchors.fill: parent
-                                enabled: playBtn.enabled
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: app.playTrackFromList(root.songs, 0)
-                            }
-                            Keys.onPressed: (event) => {
-                                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                                    app.playTrackFromList(root.songs, 0)
-                                    event.accepted = true
-                                }
-                            }
-                            FocusRing {
-                                target: playBtn
-                                targetRadius: playBtn.radius
-                                ringColor: Theme.focusRingOnAccent
+                            Text {
+                                id: shuffleLabel
+                                text: "Shuffle"
+                                color: Theme.text
+                                font.pixelSize: 13
+                                font.weight: Font.Medium
                             }
                         }
-
-                        Rectangle {
-                            id: shuffleBtn
-                            enabled: root.songs.length > 1
-                            implicitWidth: shuffleLabel.implicitWidth + 26
-                            height: 34
-                            radius: Theme.radiusSm
-                            opacity: enabled ? 1.0 : 0.45
-                            color: shuffleHover.hovered && enabled ? Theme.surfaceHover : Theme.surface
-                            border.width: 1
-                            border.color: Theme.border
-                            activeFocusOnTab: enabled
-                            RowLayout {
-                                anchors.centerIn: parent
-                                spacing: 7
-                                VectorIcon {
-                                    width: 12
-                                    height: 12
-                                    iconColor: Theme.text
-                                    pathData: "M16 3h5v5 M4 20L21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5"
-                                }
-                                Text {
-                                    id: shuffleLabel
-                                    text: "Shuffle"
-                                    color: Theme.text
-                                    font.pixelSize: 13
-                                    font.weight: Font.Medium
-                                }
-                            }
-                            HoverHandler { id: shuffleHover }
-                            MouseArea {
-                                anchors.fill: parent
-                                enabled: shuffleBtn.enabled
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: app.playCollection({ tracks: root.songs }, true)
-                            }
-                            Keys.onPressed: (event) => {
-                                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                                    app.playCollection({ tracks: root.songs }, true)
-                                    event.accepted = true
-                                }
-                            }
-                            FocusRing { target: shuffleBtn; targetRadius: shuffleBtn.radius }
+                        HoverHandler { id: shuffleHover }
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: shuffleBtn.enabled
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: app.playCollection({ tracks: root.songs }, true)
                         }
+                        Keys.onPressed: (event) => {
+                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                app.playCollection({ tracks: root.songs }, true)
+                                event.accepted = true
+                            }
+                        }
+                        FocusRing { target: shuffleBtn; targetRadius: shuffleBtn.radius }
                     }
                 }
             }
 
-            // TOP SONGS -----------------------------------------------------------
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                visible: root.topSongs.length > 0
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Theme.borderSubtle
+            }
 
-                Text {
-                    text: "Top songs"
-                    color: Theme.text
-                    font.pixelSize: 17
-                    font.weight: Font.Bold
-                }
+            // POPULAR CHART + DISCOGRAPHY --------------------------------------
+            GridLayout {
+                width: page.width
+                columns: root.wide ? 2 : 1
+                columnSpacing: root.columnGap
+                rowSpacing: 30
 
                 ColumnLayout {
+                    id: popularCol
+                    visible: root.topSongs.length > 0
                     Layout.fillWidth: true
-                    spacing: 0
+                    Layout.preferredWidth: root.wide
+                                            ? Math.round((page.width - root.columnGap) * 0.57)
+                                            : page.width
+                    Layout.alignment: Qt.AlignTop
+                    spacing: 6
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.bottomMargin: 4
+
+                        Text {
+                            Layout.fillWidth: true
+                            // Without the catalog chart the column shows the
+                            // playable list, so it must not claim to be the
+                            // popularity ranking.
+                            text: root.chartSongs.length > 0 ? "Popular" : "Songs"
+                            color: Theme.text
+                            font.pixelSize: 17
+                            font.weight: Font.Bold
+                        }
+                        Text {
+                            text: root.topSongs.length
+                            color: Theme.textDim
+                            font.pixelSize: 13
+                        }
+                    }
 
                     Repeater {
                         model: root.topSongs
-                        delegate: TrackRow {
+                        delegate: ChartRow {
                             Layout.fillWidth: true
+                            rank: index + 1
                             trackData: modelData || ({})
-                            indexNumber: index + 1
-                            showCover: true
-                            showAlbum: root.width > 620
-                            isCurrent: !!app.currentTrack.id && !!modelData
-                                       && app.currentTrack.id === modelData.id
-                            isPlaying: app.isPlaying
-                            onPlayClicked: app.playTrackFromList(root.songs, index)
-                            onQueueAddClicked: if (modelData) app.addToQueue(modelData)
-                            onArtistClicked: (name) => root.artistOpened(name)
+                            current: !!app.currentTrack.id && !!modelData
+                                     && app.currentTrack.id === modelData.id
+                            onPlayed: app.playTrackFromList(root.topSongs, index)
                         }
                     }
                 }
-            }
 
-            // DISCOGRAPHY ---------------------------------------------------------
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 12
-                visible: root.albums.length > 0
-
-                RowLayout {
+                ColumnLayout {
+                    id: albumsCol
+                    visible: root.albums.length > 0
                     Layout.fillWidth: true
-                    Text {
+                    Layout.preferredWidth: root.wide
+                                            ? Math.round((page.width - root.columnGap) * 0.43)
+                                            : page.width
+                    Layout.alignment: Qt.AlignTop
+                    spacing: 6
+
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: "Albums"
-                        color: Theme.text
-                        font.pixelSize: 17
-                        font.weight: Font.Bold
-                    }
-                    Text {
-                        text: root.albums.length
-                        color: Theme.textDim
-                        font.pixelSize: 13
-                    }
-                }
+                        Layout.bottomMargin: 4
 
-                Grid {
-                    Layout.fillWidth: true
-                    columns: root.albumColumns
-                    columnSpacing: 16
-                    rowSpacing: 24
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Albums"
+                            color: Theme.text
+                            font.pixelSize: 17
+                            font.weight: Font.Bold
+                        }
+                        Text {
+                            text: root.albums.length
+                            color: Theme.textDim
+                            font.pixelSize: 13
+                        }
+                    }
 
                     Repeater {
                         model: root.albums
-                        delegate: AlbumCard {
-                            collection: modelData || ({})
-                            coverSize: root.albumWidth
-                            onOpened: root.albumOpened(modelData)
-                            onPlayNow: root.albumOpened(modelData)
+                        delegate: AlbumRow {
+                            Layout.fillWidth: true
+                            album: modelData || ({})
                         }
                     }
                 }
             }
 
-            // STATES --------------------------------------------------------------
+            // STATES -----------------------------------------------------------
             ColumnLayout {
-                Layout.fillWidth: true
-                Layout.topMargin: 8
-                spacing: 10
-                visible: root.topSongs.length === 0 && root.albums.length === 0
+                width: page.width
+                visible: root.songs.length === 0 && root.albums.length === 0
+                spacing: 12
 
                 Text {
                     Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
                     text: root.loading ? "Loading artist…"
                                        : (root.failed ? "Could not load this artist."
                                                       : "Nothing by this artist in your library or the catalog yet.")
@@ -345,9 +558,10 @@ Item {
                 Rectangle {
                     id: retryBtn
                     visible: root.failed
-                    implicitWidth: retryLabel.implicitWidth + 28
+                    Layout.alignment: Qt.AlignHCenter
+                    implicitWidth: retryLabel.implicitWidth + 30
                     height: 32
-                    radius: Theme.radiusSm
+                    radius: 16
                     color: retryHover.hovered ? Theme.surfaceHover : Theme.surface
                     border.width: 1
                     border.color: Theme.border

@@ -410,9 +410,10 @@ void AppleMusicClient::fetchArtist(const QString& name) {
       tokens_->storefront().isEmpty() ? QStringLiteral("us") : tokens_->storefront();
   const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(clean));
 
-  // One search answers the name, the songs and the albums; the artist detail
-  // and the discography follow for the best match. `pending` keeps the single
-  // artistLoaded() emission until every follow-up request has settled.
+  // One search answers the name, the songs and the albums; the artist detail,
+  // the discography and the top-songs chart follow for the best match.
+  // `pending` keeps the single artistLoaded() emission until every follow-up
+  // request has settled.
   struct ArtistState {
     ArtistProfile profile;
     int pending = 0;
@@ -426,7 +427,7 @@ void AppleMusicClient::fetchArtist(const QString& name) {
     if (state->finished || state->pending > 0) return;
     state->finished = true;
     if (!state->profile.found && state->profile.albums.isEmpty() &&
-        state->profile.topSongs.isEmpty()) {
+        state->profile.songs.isEmpty() && state->profile.topSongs.isEmpty()) {
       emit artistFailed(clean);
       return;
     }
@@ -464,7 +465,7 @@ void AppleMusicClient::fetchArtist(const QString& name) {
                                  .value(QStringLiteral("data"))
                                  .toArray()) {
           TrackItem track = parseTrack(v.toObject());
-          if (foldedName(track.artist) == wanted) state->profile.topSongs.push_back(track);
+          if (foldedName(track.artist) == wanted) state->profile.songs.push_back(track);
         }
         for (const auto& v : results.value(QStringLiteral("albums"))
                                  .toObject()
@@ -505,11 +506,8 @@ void AppleMusicClient::fetchArtist(const QString& name) {
         state->profile.bgColorHex = formatBgColor(artwork);
         state->profile.genre = attributes.value(QStringLiteral("genreNames")).toArray().at(0).toString();
         state->profile.origin = attributes.value(QStringLiteral("origin")).toString();
-        if (state->profile.artworkUrl.isEmpty() && !state->profile.albums.isEmpty()) {
-          const CollectionItem& first = state->profile.albums.at(0);
-          state->profile.artworkUrl = first.artworkUrl;
-          state->profile.bgColorHex = first.bgColorHex;
-        }
+        // No album-cover fallback on purpose: an artist page shows a portrait
+        // or the person placeholder, never the cover of one of their albums.
 
         const QString artistId = state->profile.id;
         if (artistId.isEmpty()) {
@@ -517,10 +515,13 @@ void AppleMusicClient::fetchArtist(const QString& name) {
           return;
         }
 
-        state->pending = 2;
+        // The follow-ups are deliberately uncached: a stale cache entry calls
+        // back once with the old body and again with the fresh one, so a
+        // request-counted `pending` would finish on the old body and drop the
+        // chart. A profile opens rarely; one live answer per panel is cheap.
+        state->pending = 3;
         asyncGet(
-            QStringLiteral("/v1/catalog/%1/artists/%2").arg(sf, artistId),
-            QStringLiteral("artist:detail:%1:%2").arg(sf, artistId),
+            QStringLiteral("/v1/catalog/%1/artists/%2").arg(sf, artistId), {},
             [state, settle](const QByteArray& detailBody, long detailStatus) {
               if (detailStatus >= 200 && detailStatus < 300) {
                 const QJsonArray data = QJsonDocument::fromJson(detailBody)
@@ -552,10 +553,10 @@ void AppleMusicClient::fetchArtist(const QString& name) {
               }
               settle();
             },
-            kArtistFreshSeconds);
+            0);
         asyncGet(
             QStringLiteral("/v1/catalog/%1/artists/%2/albums?limit=25").arg(sf, artistId),
-            QStringLiteral("artist:albums:%1:%2").arg(sf, artistId),
+            {},
             [state, settle](const QByteArray& albumsBody, long albumsStatus) {
               if (albumsStatus >= 200 && albumsStatus < 300) {
                 QVector<CollectionItem> albums;
@@ -577,7 +578,29 @@ void AppleMusicClient::fetchArtist(const QString& name) {
               }
               settle();
             },
-            kArtistFreshSeconds);
+            0);
+        // The name search only knows songs that match the term; its order is
+        // relevance, not popularity. The top-songs relationship is the real
+        // chart, and it also counts features the name search drops.
+        asyncGet(
+            QStringLiteral("/v1/catalog/%1/artists/%2/view/top-songs?limit=10")
+                .arg(sf, artistId),
+            {},
+            [state, settle](const QByteArray& topBody, long topStatus) {
+              if (topStatus >= 200 && topStatus < 300) {
+                QVector<TrackItem> top;
+                for (const auto& v : QJsonDocument::fromJson(topBody)
+                                         .object()
+                                         .value(QStringLiteral("data"))
+                                         .toArray()) {
+                  TrackItem track = parseTrack(v.toObject());
+                  if (!track.title.isEmpty()) top.push_back(track);
+                }
+                if (!top.isEmpty()) state->profile.topSongs = top;
+              }
+              settle();
+            },
+            0);
       },
       kArtistFreshSeconds);
 }
@@ -715,8 +738,9 @@ void AppleMusicClient::searchCatalog(const QString& term) {
   if (clean.isEmpty()) return;
 
   const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(clean));
-  const QString path = QStringLiteral("/v1/catalog/%1/search?term=%2&types=songs,albums,playlists&limit=15")
-                           .arg(tokens_->storefront(), encoded);
+  const QString path =
+      QStringLiteral("/v1/catalog/%1/search?term=%2&types=songs,albums,playlists,artists&limit=15")
+          .arg(tokens_->storefront(), encoded);
   asyncGet(path, {}, [this, clean](const QByteArray& body, long status) {
     if (status < 200 || status >= 300) return;
     const QJsonObject results =
@@ -734,6 +758,17 @@ void AppleMusicClient::searchCatalog(const QString& term) {
     for (const auto& v :
          results.value(QStringLiteral("playlists")).toObject().value(QStringLiteral("data")).toArray()) {
       out.playlists.push_back(parseCollection(v.toObject()));
+    }
+    for (const auto& v :
+         results.value(QStringLiteral("artists")).toObject().value(QStringLiteral("data")).toArray()) {
+      const QJsonObject obj = v.toObject();
+      const QJsonObject attr = obj.value(QStringLiteral("attributes")).toObject();
+      ArtistHit artist;
+      artist.name = attr.value(QStringLiteral("name")).toString();
+      const QJsonObject art = attr.value(QStringLiteral("artwork")).toObject();
+      artist.artworkUrl = formatArtwork(art, 320);
+      artist.genre = attr.value(QStringLiteral("genreNames")).toArray().at(0).toString();
+      if (!artist.name.isEmpty()) out.artists.push_back(std::move(artist));
     }
     emit searchResultsLoaded(clean, out);
   });

@@ -240,6 +240,10 @@ class AudioPlayer final : public QObject {
   std::atomic<qint64> watchdogPosMs_{-1};
   std::atomic<std::chrono::steady_clock::time_point> watchdogSince_{};
   std::atomic<bool> watchdogReported_{false};
+  /// True while the playback worker waits for (or retries) a media segment.
+  /// The stall watchdog must then not blame the output device: the buffer is
+  /// supplying sound, or the network is the thing that is late.
+  std::atomic<bool> segmentFetchActive_{false};
   std::thread worker_;
 
   std::thread lifecycle_;

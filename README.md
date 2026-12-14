@@ -128,6 +128,12 @@ packaging/appimage.sh <appdir> <runtime-file> Orchard-x86_64.AppImage
 ORCHARD_SLIM_APPIMAGE=1 packaging/appimage.sh <appdir> <runtime-file> Orchard-x86_64-slim.AppImage
 ```
 
+If the host `mksquashfs` cannot write xz, the script falls back to zstd, which an older runtime cannot read. In that case pack with `appimagetool`, which embeds a zstd runtime:
+
+```bash
+ARCH=x86_64 appimagetool <appdir> Orchard-x86_64.AppImage
+```
+
 ---
 
 ## Keyboard Shortcuts

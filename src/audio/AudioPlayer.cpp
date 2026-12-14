@@ -197,6 +197,15 @@ bool streamTraceEnabled() {
   return enabled;
 }
 
+/// A failed segment fetch is usually a short network drop, not a dead URL.
+/// Four attempts with a growing pause bridge a Wi-Fi reconnect while the
+/// appsrc buffer keeps playing; a 4xx (an expired or refused URL) is final.
+bool transientFetchFailure(const HttpResponse& resp) {
+  if (!resp.error.empty()) return true;
+  if (resp.statusCode == 408 || resp.statusCode == 425 || resp.statusCode == 429) return true;
+  return resp.statusCode >= 500;
+}
+
 /// Bass shelf and a gentle presence lift. The bands are those of
 /// equalizer-10bands: 29, 59, 119, 237, 474, 947, 1889, 3770, 7523, 15011 Hz.
 /// The chain is EQ -> volume -> dynamics: the compressor is also the final
@@ -537,8 +546,8 @@ void AudioPlayer::cancelWorker() {
     generation_.fetch_add(1, std::memory_order_relaxed);
   }
   if (cancelToken_) cancelToken_->store(true, std::memory_order_relaxed);
-  // Do not join: a request may still be in flight for up to 12 s and the UI
-  // must not wait for it. The generation bump makes its late results harmless.
+  // Do not join: a request may still be in flight and the UI must not wait for
+  // it. The generation bump makes its late results harmless.
   if (worker_.joinable()) worker_.detach();
 }
 
@@ -1805,12 +1814,37 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
     if (frames.empty()) {
       const auto& seg = session->playlist.segments[i];
       traceStream(QStringLiteral("segment fetch start i=%1 url=%2").arg(i).arg(QString::fromStdString(seg.url)));
-      const HttpResponse segResp = HttpClient::get(seg.url, {}, &cancel, seg.hasByteRange,
-                                                   seg.byteOffset, seg.byteLength);
-      traceStream(QStringLiteral("segment fetch done i=%1 status=%2 bytes=%3 err=%4")
-                      .arg(i).arg(segResp.statusCode).arg(segResp.body.size())
-                      .arg(QString::fromStdString(segResp.error)));
-      if (aborted()) return;
+      // While this fetch runs the watchdog must not read a frozen position as
+      // "dead output device": reset its baseline instead.
+      struct FetchActiveGuard {
+        std::atomic<bool>* flag;
+        explicit FetchActiveGuard(std::atomic<bool>* f) : flag(f) {
+          flag->store(true, std::memory_order_relaxed);
+        }
+        ~FetchActiveGuard() { flag->store(false, std::memory_order_relaxed); }
+      } fetchActiveGuard(&segmentFetchActive_);
+      HttpResponse segResp;
+      // The queue holds about two minutes of audio, so a reconnect can be
+      // waited out without the song ever going quiet. A first timeout used to
+      // end the whole track; now only a run of failures does.
+      constexpr int kSegmentAttempts = 4;
+      for (int attempt = 1; attempt <= kSegmentAttempts; ++attempt) {
+        segResp = HttpClient::get(seg.url, {}, &cancel, seg.hasByteRange, seg.byteOffset,
+                                  seg.byteLength);
+        traceStream(QStringLiteral("segment fetch done i=%1 attempt=%2 status=%3 bytes=%4 err=%5")
+                        .arg(i).arg(attempt).arg(segResp.statusCode).arg(segResp.body.size())
+                        .arg(QString::fromStdString(segResp.error)));
+        if (aborted()) return;
+        if (segResp.ok()) break;
+        if (attempt == kSegmentAttempts || !transientFetchFailure(segResp)) break;
+        // Wait in small slices so a track change aborts the retry promptly.
+        const int pauseMs = 500 * attempt;
+        for (int waited = 0; waited < pauseMs && !aborted(); waited += 100) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        if (aborted()) return;
+        traceStream(QStringLiteral("segment retry i=%1 attempt=%2").arg(i).arg(attempt + 1));
+      }
       if (!segResp.ok()) {
         // Silence is not an acceptable error state: say why the segment is
         // missing instead of leaving the vinyl spinning.
@@ -2053,8 +2087,11 @@ bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConf
     gst_buffer_unref(codecBuf);
   }
 
+  // Keep about two minutes of encoded audio queued. The producer below waits
+  // at 4 MB, so a smaller appsrc cap silently halved that headroom and let a
+  // short network drop reach the speaker. 4 MB of AAC is cheap.
   g_object_set(appsrc, "caps", caps, "format", GST_FORMAT_TIME, "is-live", FALSE, "max-bytes",
-               guint64(2 * 1024 * 1024), nullptr);
+               guint64(4 * 1024 * 1024), nullptr);
   gst_caps_unref(caps);
 
   applySoundFx(eq, punch, limiter, vol, bassBoost_.load(std::memory_order_relaxed),
@@ -2561,7 +2598,13 @@ void AudioPlayer::pollOnce() {
       const bool evidence =
           uriMode ? durationMs_.load(std::memory_order_relaxed) > 0
                   : buffersPushed_.load(std::memory_order_relaxed) > 0;
-      if (!evidence) {
+      // A segment fetch (or the deferred seek that waits for it) legitimately
+      // holds the position still. Blaming the output device then was the
+      // wrong diagnosis, and stopping was the wrong reaction.
+      const bool waitingForAudio =
+          segmentFetchActive_.load(std::memory_order_relaxed) ||
+          seekPending_.load(std::memory_order_relaxed);
+      if (!evidence || waitingForAudio) {
         watchdogPosMs_.store(-1, std::memory_order_relaxed);
         watchdogSince_.store(now, std::memory_order_relaxed);
         watchdogReported_.store(false, std::memory_order_relaxed);

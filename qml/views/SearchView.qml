@@ -34,7 +34,7 @@ Flickable {
 
         Text {
             visible: app.searchQuery === "" && !app.searchLoading
-            text: "Search for songs, albums, or playlists."
+            text: "Search for songs, albums, artists, or playlists."
             color: Theme.textMuted
             font.pixelSize: 13
         }
@@ -53,6 +53,98 @@ Flickable {
             text: "Searching…"
             color: Theme.textMuted
             font.pixelSize: 13
+        }
+
+        // Artists come first: a search for a band name should lead to the
+        // artist page, not only to one of their albums.
+        ColumnLayout {
+            visible: app.searchArtists.length > 0
+            Layout.fillWidth: true
+            spacing: 12
+
+            Text {
+                text: "Artists"
+                color: Theme.text
+                font.pixelSize: 15
+                font.weight: Font.DemiBold
+            }
+
+            Flickable {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 176
+                contentWidth: artistRow.implicitWidth
+                contentHeight: 176
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.horizontal: AppScrollBar { orientation: Qt.Horizontal }
+
+                Row {
+                    id: artistRow
+                    spacing: 18
+
+                    Repeater {
+                        model: app.searchArtists
+
+                        delegate: Item {
+                            id: artistCard
+                            width: 150
+                            height: 176
+                            activeFocusOnTab: true
+
+                            ArtistAvatar {
+                                id: artistAvatar
+                                width: 120
+                                height: 120
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                // A round portrait, the same shape as on the
+                                // artist page. Without artwork a person glyph
+                                // shows instead of an album cover.
+                                source: modelData.artworkUrl || ""
+                            }
+
+                            Text {
+                                anchors.top: artistAvatar.bottom
+                                anchors.topMargin: 8
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                text: modelData.name || ""
+                                color: cardHover.hovered || artistCard.activeFocus
+                                       ? Theme.accentText : Theme.text
+                                font.pixelSize: 13
+                                font.weight: cardHover.hovered || artistCard.activeFocus
+                                             ? Font.DemiBold : Font.Medium
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                anchors.top: artistAvatar.bottom
+                                anchors.topMargin: 25
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: (modelData.genre || "") !== ""
+                                text: modelData.genre || ""
+                                color: Theme.textMuted
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+
+                            HoverHandler { id: cardHover }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.artistOpened(modelData.name || "")
+                            }
+                            Keys.onPressed: (event) => {
+                                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                    root.artistOpened(modelData.name || "")
+                                    event.accepted = true
+                                }
+                            }
+                            FocusRing { target: artistCard; targetRadius: 10 }
+                        }
+                    }
+                }
+            }
         }
 
         CollectionShelf {
@@ -152,7 +244,7 @@ Flickable {
         Text {
             visible: app.searchQuery !== "" && !app.searchLoading && !app.searchError
                      && app.searchTracks.length === 0 && app.searchAlbums.length === 0
-                     && app.searchPlaylists.length === 0
+                     && app.searchPlaylists.length === 0 && app.searchArtists.length === 0
             text: "No results found."
             color: Theme.textMuted
             font.pixelSize: 13

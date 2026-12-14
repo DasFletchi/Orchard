@@ -6,6 +6,8 @@
 #include <QFile>
 #include <QImage>
 #include <QImageReader>
+#include <QPainter>
+#include <QPainterPath>
 #include <QRunnable>
 #include <QSemaphore>
 #include <QStandardPaths>
@@ -83,8 +85,11 @@ QImage readScaled(const QByteArray& data, const QSize& requestedSize) {
 
 class ArtworkResponse final : public QQuickImageResponse, public QRunnable {
  public:
-  ArtworkResponse(QString url, QSize requestedSize, QString cacheDir)
-      : url_(std::move(url)), requestedSize_(requestedSize), cacheDir_(std::move(cacheDir)) {
+  ArtworkResponse(QString url, QSize requestedSize, QString cacheDir, bool round)
+      : url_(std::move(url)),
+        requestedSize_(requestedSize),
+        cacheDir_(std::move(cacheDir)),
+        round_(round) {
     setAutoDelete(false);
   }
 
@@ -141,14 +146,39 @@ class ArtworkResponse final : public QQuickImageResponse, public QRunnable {
       img = img.scaled(requestedSize_, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
     }
 
+    if (round_ && !img.isNull()) img = roundImage(img);
+
     image_ = img;
     emit finished();
   }
 
  private:
+  /// Center-crops the cover into a square and clears everything outside the
+  /// circle. Artist pages and search cards then paint one pre-masked image;
+  /// QML's rectangle clip cannot cut a child image to a round shape.
+  static QImage roundImage(const QImage& source) {
+    const int side = std::max(1, std::min(source.width(), source.height()));
+    QImage square = source.scaled(side, side, Qt::KeepAspectRatioByExpanding,
+                                  Qt::SmoothTransformation);
+    const QRect crop((square.width() - side) / 2, (square.height() - side) / 2, side, side);
+    square = square.copy(crop);
+
+    QImage masked(side, side, QImage::Format_ARGB32_Premultiplied);
+    masked.fill(Qt::transparent);
+    QPainter painter(&masked);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    QPainterPath circle;
+    circle.addEllipse(QRectF(0, 0, side, side));
+    painter.setClipPath(circle);
+    painter.drawImage(0, 0, square);
+    painter.end();
+    return masked;
+  }
+
   QString url_;
   QSize requestedSize_;
   QString cacheDir_;
+  bool round_ = false;
   QImage image_;
   QString error_;
   std::atomic<bool> cancelled_{false};
@@ -164,7 +194,11 @@ ArtworkProvider::ArtworkProvider() {
 
 QQuickImageResponse* ArtworkProvider::requestImageResponse(const QString& id,
                                                            const QSize& requestedSize) {
-  auto* resp = new ArtworkResponse(id, requestedSize, cacheDir_);
+  // `round:` asks for the circular artist portrait; everything else stays a
+  // normal square cover. The prefix is stripped before the URL is fetched.
+  const bool round = id.startsWith(QStringLiteral("round:"));
+  const QString url = round ? id.mid(6) : id;
+  auto* resp = new ArtworkResponse(url, requestedSize, cacheDir_, round);
   artworkPool().start(resp);
   return resp;
 }

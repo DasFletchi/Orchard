@@ -68,9 +68,9 @@ struct GenreItem {
 };
 
 /// A band/artist page. Apple has no lookup by name, so fetchArtist() searches
-/// the catalog and then resolves the best match into its detail and
-/// discography. found says whether the catalog knew the artist; the two lists
-/// can still hold the library's own songs and albums when it did not.
+/// the catalog and then resolves the best match into its detail, discography
+/// and top-songs chart. found says whether the catalog knew the artist; the
+/// lists can still hold the library's own songs and albums when it did not.
 struct ArtistProfile {
   bool found = false;
   QString id;
@@ -81,13 +81,27 @@ struct ArtistProfile {
   QString origin;
   QString bio;
   QVector<CollectionItem> albums;
+  /// Songs the catalog search returned for the artist's name. This is the
+  /// playable "all songs by this artist" list, not a popularity chart.
+  QVector<TrackItem> songs;
+  /// The artist's real popular chart, straight from Apple's top-songs
+  /// relationship. Empty when that request failed.
   QVector<TrackItem> topSongs;
+};
+
+/// One artist hit of a catalog search. Apple returns an artist portrait here,
+/// which is what the search page shows instead of an album cover.
+struct ArtistHit {
+  QString name;
+  QString artworkUrl;
+  QString genre;
 };
 
 struct SearchResults {
   QVector<TrackItem> tracks;
   QVector<CollectionItem> albums;
   QVector<CollectionItem> playlists;
+  QVector<ArtistHit> artists;
 };
 
 /**
@@ -124,8 +138,8 @@ class AppleMusicClient final : public QObject {
   void fetchCategoryPlaylists(const QString& categoryId, const QString& categoryName);
 
   /// Loads a band/artist profile: one catalog search for the name, then the
-  /// artist detail (bio, origin) and discography of the best match. Emits
-  /// exactly one artistLoaded() or artistFailed().
+  /// artist detail (bio, origin), the discography and the popular chart of the
+  /// best match. Emits exactly one artistLoaded() or artistFailed().
   void fetchArtist(const QString& name);
 
   /// Sends a personal rating for a song or album: 1 likes it, -1 dislikes it,

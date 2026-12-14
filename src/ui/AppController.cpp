@@ -61,6 +61,14 @@ QVariantMap stationToMap(const StationItem& s) {
   };
 }
 
+QVariantMap artistToMap(const ArtistHit& a) {
+  return {
+      {QStringLiteral("name"), a.name},
+      {QStringLiteral("artworkUrl"), a.artworkUrl},
+      {QStringLiteral("genre"), a.genre},
+  };
+}
+
 QVariantMap collectionToMap(const CollectionItem& c) {
   QVariantList trackList;
   trackList.reserve(c.tracks.size());
@@ -384,6 +392,8 @@ AppController::AppController(QObject* parent)
                 toVariantList(res.albums, [](const auto& a) { return collectionToMap(a); });
             searchPlaylists_ =
                 toVariantList(res.playlists, [](const auto& p) { return collectionToMap(p); });
+            searchArtists_ =
+                toVariantList(res.artists, [](const auto& a) { return artistToMap(a); });
             mergeLocalSearchHits();
           });
 
@@ -407,8 +417,17 @@ AppController::AppController(QObject* parent)
               page[QStringLiteral("albums")] =
                   toVariantList(profile.albums, [](const auto& c) { return collectionToMap(c); });
             }
-            if (!profile.topSongs.isEmpty()) {
+            // The page's playable list. Prefer the catalog search hits; when
+            // the search matched no song, the chart still gives something to
+            // play instead of leaving the library seed in place.
+            const QVector<TrackItem>& playable =
+                profile.songs.isEmpty() ? profile.topSongs : profile.songs;
+            if (!playable.isEmpty()) {
               page[QStringLiteral("songs")] =
+                  toVariantList(playable, [](const auto& t) { return trackToMap(t); });
+            }
+            if (!profile.topSongs.isEmpty()) {
+              page[QStringLiteral("topSongs")] =
                   toVariantList(profile.topSongs, [](const auto& t) { return trackToMap(t); });
             }
             artistProfile_ = page;
@@ -711,6 +730,7 @@ void AppController::clearAccountState() {
   searchTracks_.clear();
   searchAlbums_.clear();
   searchPlaylists_.clear();
+  searchArtists_.clear();
   emit searchChanged();
 
   activeCollection_.clear();
@@ -977,6 +997,39 @@ QVariantList AppController::localSongHits(const QString& query) const {
   return hits;
 }
 
+QVariantList AppController::localArtistHits(const QString& query) const {
+  QVariantList hits;
+  const QString needle = query.toCaseFolded();
+  if (needle.isEmpty()) return hits;
+
+  QSet<QString> seen;
+  const auto add = [&](const QString& raw) {
+    if (hits.size() >= 6) return;
+    const QString name = raw.trimmed();
+    if (name.isEmpty()) return;
+    const QString key = name.toCaseFolded();
+    if (seen.contains(key) || !key.contains(needle)) return;
+    seen.insert(key);
+    // No artwork on purpose: a library artist has no portrait, and an album
+    // cover is not an artist image. The search card shows the person glyph.
+    hits.push_back(QVariantMap{
+        {QStringLiteral("name"), name},
+        {QStringLiteral("artworkUrl"), QString()},
+        {QStringLiteral("genre"), QString()},
+    });
+  };
+
+  for (const auto& value : librarySongs_) {
+    add(value.toMap().value(QStringLiteral("artist")).toString());
+    if (hits.size() >= 6) break;
+  }
+  for (const auto& value : libraryAlbums_) {
+    add(value.toMap().value(QStringLiteral("subtitle")).toString());
+    if (hits.size() >= 6) break;
+  }
+  return hits;
+}
+
 void AppController::mergeLocalSearchHits() {
   if (searchQuery_.isEmpty()) return;
   // A library track and its catalog counterpart have different ids but share
@@ -997,6 +1050,21 @@ void AppController::mergeLocalSearchHits() {
     if (!key.isEmpty()) seen.insert(key);
   }
   searchTracks_ = std::move(merged);
+
+  // Local artists fill names the catalog did not return. Catalog hits stay
+  // first because they carry the artist portrait.
+  QSet<QString> artistNames;
+  for (const auto& value : searchArtists_) {
+    artistNames.insert(
+        value.toMap().value(QStringLiteral("name")).toString().toCaseFolded());
+  }
+  for (const auto& value : localArtistHits(searchQuery_)) {
+    const QString name = value.toMap().value(QStringLiteral("name")).toString();
+    if (artistNames.contains(name.toCaseFolded())) continue;
+    artistNames.insert(name.toCaseFolded());
+    searchArtists_.push_back(value);
+  }
+
   emit searchChanged();
 }
 
@@ -1009,6 +1077,7 @@ void AppController::search(const QString& query) {
     searchTracks_.clear();
     searchAlbums_.clear();
     searchPlaylists_.clear();
+    searchArtists_.clear();
     emit searchChanged();
     return;
   }
@@ -1022,6 +1091,7 @@ void AppController::search(const QString& query) {
   searchTracks_ = localSongHits(searchQuery_);
   searchAlbums_.clear();
   searchPlaylists_.clear();
+  searchArtists_ = localArtistHits(searchQuery_);
   searchLoading_ = true;
   emit searchChanged();
 
@@ -1151,27 +1221,21 @@ void AppController::openArtist(const QString& name) {
     }
   }
 
-  QString artwork;
-  QString bgColor;
-  const auto takeArt = [&artwork, &bgColor](const QVariantMap& item) {
-    if (artwork.isEmpty()) artwork = item.value(QStringLiteral("artworkUrl")).toString();
-    if (bgColor.isEmpty()) bgColor = item.value(QStringLiteral("bgColor")).toString();
-  };
-  for (const auto& value : albums) takeArt(value.toMap());
-  for (const auto& value : songs) takeArt(value.toMap());
-
+  // Never seed the portrait with an album cover: until the catalog returns
+  // the artist's own artwork, the page shows its person placeholder.
   artistProfile_ = QVariantMap{
       {QStringLiteral("name"), clean},
       {QStringLiteral("found"), false},
       {QStringLiteral("loading"), true},
       {QStringLiteral("error"), false},
-      {QStringLiteral("artworkUrl"), artwork},
-      {QStringLiteral("artworkSmallUrl"), artwork},
-      {QStringLiteral("bgColor"), bgColor},
+      {QStringLiteral("artworkUrl"), QString()},
+      {QStringLiteral("artworkSmallUrl"), QString()},
+      {QStringLiteral("bgColor"), QString()},
       {QStringLiteral("bio"), QString()},
       {QStringLiteral("genre"), QString()},
       {QStringLiteral("origin"), QString()},
       {QStringLiteral("songs"), songs},
+      {QStringLiteral("topSongs"), QVariantList{}},
       {QStringLiteral("albums"), albums},
   };
   emit artistProfileChanged();

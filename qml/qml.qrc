@@ -13,6 +13,7 @@
         <file>theme/Theme.qml</file>
         <file>components/AlbumCard.qml</file>
         <file>components/AppScrollBar.qml</file>
+        <file>components/ArtistAvatar.qml</file>
         <file>components/CategoryCard.qml</file>
         <file>components/CollectionShelf.qml</file>
         <file>components/CoverArt.qml</file>
@@ -34,7 +35,6 @@
         <file>components/PlayCircleButton.qml</file>
         <file>components/RatingButtons.qml</file>
         <file>views/AlbumDetailView.qml</file>
-        <file>views/ArtistsView.qml</file>
         <file>views/ArtistView.qml</file>
         <file>views/LikedView.qml</file>
         <file>views/CollectionGridView.qml</file>

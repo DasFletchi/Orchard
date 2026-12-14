@@ -58,6 +58,7 @@ class AppController final : public QObject {
   Q_PROPERTY(QVariantList searchTracks READ searchTracks NOTIFY searchChanged)
   Q_PROPERTY(QVariantList searchAlbums READ searchAlbums NOTIFY searchChanged)
   Q_PROPERTY(QVariantList searchPlaylists READ searchPlaylists NOTIFY searchChanged)
+  Q_PROPERTY(QVariantList searchArtists READ searchArtists NOTIFY searchChanged)
 
   Q_PROPERTY(QVariantMap currentTrack READ currentTrack NOTIFY currentTrackChanged)
   Q_PROPERTY(bool hasActiveTrack READ hasActiveTrack NOTIFY currentTrackChanged)
@@ -134,6 +135,7 @@ class AppController final : public QObject {
   QVariantList searchTracks() const { return searchTracks_; }
   QVariantList searchAlbums() const { return searchAlbums_; }
   QVariantList searchPlaylists() const { return searchPlaylists_; }
+  QVariantList searchArtists() const { return searchArtists_; }
 
   QVariantMap currentTrack() const { return currentTrack_; }
   bool hasActiveTrack() const { return !currentTrack_.isEmpty(); }
@@ -276,6 +278,7 @@ class AppController final : public QObject {
   void playStation(const QVariantMap& station);
   void loadLibrary(bool force);
   QVariantList localSongHits(const QString& query) const;
+  QVariantList localArtistHits(const QString& query) const;
   void mergeLocalSearchHits();
   void noteLibraryResponse(const QString& key, bool ok = true);
   void clearAccountState();
@@ -339,6 +342,7 @@ class AppController final : public QObject {
   QVariantList searchTracks_;
   QVariantList searchAlbums_;
   QVariantList searchPlaylists_;
+  QVariantList searchArtists_;
 
   QVariantMap currentTrack_;
   QVariantList queue_;
