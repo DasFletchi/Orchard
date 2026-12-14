@@ -781,20 +781,25 @@ Window {
                 }
             }
 
-            // Spinning real vinyl disc peeking cleanly behind PlayerBar's top hairline
+            // Glossy vinyl disc peeking from behind the player bar. The art
+            // carries its own rim light and reflections; overlaying another
+            // tint or ring washed the record out and made it read as a grey dome.
             Item {
                 id: peekingVinyl
                 // Reduced motion only stops the rotation: hiding the record made
                 // the setting look broken on desktops that disable animations.
                 visible: app.vinylEnabled && app.hasActiveTrack
                          && !win.enjoyMode && playerBar.visible
-                readonly property int discSize: win.width < 680 ? Math.min(88, app.vinylSize) : app.vinylSize
-                // A third of the disc: enough to read as a record, small enough
-                // to stay a peek behind the bar.
-                readonly property int peekPx: Math.round(discSize * 0.32)
+                readonly property int discSize: app.vinylSize
+                // Show the upper 46% of the disc: enough for the rim light,
+                // grooves and the top of the red label to read as a record.
+                readonly property int peekPx: Math.round(discSize * 0.46)
                 width: discSize
                 height: discSize
-                x: Math.round(playerBar.playButtonCenterX - width / 2)
+                // Compact mode puts the transport at the right edge. Keep the
+                // disc inside the stage there instead of clipping it.
+                x: Math.round(Math.min(Math.max(8, playerBar.playButtonCenterX - width / 2),
+                                       stageArea.width - width - 8))
                 y: stageArea.height - peekPx
                 z: 15
 
@@ -804,42 +809,33 @@ Window {
                     anchors.fill: parent
                     visible: vinylDisc.status !== Image.Ready
                     radius: width / 2
-                    color: "#1B1B20"
-                    border.width: 1
-                    border.color: Theme.border
+                    color: "#16171C"
+                    border.width: Math.max(1, Math.round(width * 0.007))
+                    border.color: "#33FFFFFF"
                 }
 
                 Image {
                     id: vinylDisc
                     anchors.fill: parent
                     source: "qrc:/qml/assets/vinyl-record.png"
-                    sourceSize: Qt.size(256, 256)
+                    sourceSize: Qt.size(512, 512)
                     smooth: true
                     mipmap: true
                     antialiasing: true
                     fillMode: Image.PreserveAspectFit
 
-                    // setPaused() is ignored while stopped, so resume from the frozen angle.
+                    // The artwork's rim light and crescent reflections give the
+                    // disc its gloss. Slow enough to read as a spinning record.
                     property real spinStart: 0
 
                     RotationAnimator on rotation {
                         from: vinylDisc.spinStart
                         to: vinylDisc.spinStart + 360
-                        duration: 4200
+                        duration: 5600
                         loops: Animation.Infinite
                         running: peekingVinyl.visible && app.isPlaying && !app.reduceMotion
                         onStopped: vinylDisc.spinStart = vinylDisc.rotation % 360
                     }
-                }
-
-                // The record art is almost black: a faint sheen and a hairline
-                // rim keep the disc readable against the app background.
-                Rectangle {
-                    anchors.fill: parent
-                    radius: width / 2
-                    color: Qt.rgba(1, 1, 1, 0.05)
-                    border.width: 1
-                    border.color: Theme.border
                 }
             }
 
