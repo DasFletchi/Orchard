@@ -56,7 +56,8 @@ Window {
                             implicitWidth: 26
                             implicitHeight: 26
                             iconSize: 13
-                            iconPath: "M15 3h6v6 M9 21H3v-6 M21 3l-7 7 M3 21l7-7"
+                            iconPath: Icons.iconExpand
+                            accessibleName: "Restore main window"
                             onClicked: miniWin.restoreMainRequested()
                         }
                     }
@@ -111,7 +112,8 @@ Window {
                         iconSize: 13
                         filled: true
                         iconColor: Theme.text
-                        iconPath: "M6 5h2v14H6z M9.5 12L20 19V5z"
+                        iconPath: Icons.iconPrev
+                        accessibleName: "Previous track"
                         onClicked: app.previousTrack()
                     }
                     Rectangle {
@@ -121,6 +123,8 @@ Window {
                         radius: 14
                         color: Theme.text
                         activeFocusOnTab: true
+                        Accessible.role: Accessible.Button
+                        Accessible.name: app.isPlaying ? "Pause" : "Play"
                         VectorIcon {
                             anchors.centerIn: parent
                             anchors.horizontalCenterOffset: app.isPlaying ? 0 : 1
@@ -129,8 +133,8 @@ Window {
                             filled: true
                             iconColor: Theme.bg
                             pathData: app.isPlaying
-                                ? "M6 5h4v14H6z M14 5h4v14h-4z"
-                                : "M7 4l13 8-13 8z"
+                                ? Icons.iconPause
+                                : Icons.iconPlay
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -151,7 +155,8 @@ Window {
                         iconSize: 13
                         filled: true
                         iconColor: Theme.text
-                        iconPath: "M16 5h2v14h-2z M6 5v14l10.5-7z"
+                        iconPath: Icons.iconNext
+                        accessibleName: "Next track"
                         onClicked: app.nextTrack()
                     }
                 }

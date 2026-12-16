@@ -33,13 +33,20 @@ Item {
 
         header: RowLayout {
             width: list.width
-            height: 48
+            height: 52
+            spacing: 12
+            IconBadge {
+                size: 36
+                iconSize: 18
+                iconPath: Icons.iconSongs
+            }
             Text {
                 Layout.fillWidth: true
                 text: "Songs in your Library"
                 color: Theme.text
                 font.pixelSize: 22
                 font.weight: Font.Bold
+                elide: Text.ElideRight
             }
             Text {
                 text: root.songs.length + " songs"
@@ -75,11 +82,20 @@ Item {
         visible: root.songs.length === 0 && (app.libraryLoading || app.songsLoading)
                  && !app.libraryError && !app.songsError
 
-        Text {
+        RowLayout {
             width: parent.width
-            text: "Loading songs…"
-            color: Theme.textMuted
-            font.pixelSize: 13
+            spacing: 6
+            VectorIcon {
+                width: 13
+                height: 13
+                iconColor: Theme.textMuted
+                pathData: Icons.iconRefresh
+            }
+            Text {
+                text: "Loading songs…"
+                color: Theme.textMuted
+                font.pixelSize: 13
+            }
         }
 
         Repeater {
@@ -106,6 +122,14 @@ Item {
         spacing: 12
         visible: root.songs.length === 0 && (app.libraryError || app.songsError)
 
+        IconBadge {
+            Layout.alignment: Qt.AlignHCenter
+            size: 40
+            iconSize: 20
+            iconPath: Icons.iconAlert
+            iconColor: Theme.warning
+        }
+
         Text {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
@@ -118,7 +142,7 @@ Item {
         Rectangle {
             id: retryBtn
             Layout.alignment: Qt.AlignHCenter
-            implicitWidth: retryTxt.implicitWidth + 28
+            implicitWidth: retryRow.implicitWidth + 28
             height: 32
             radius: Theme.radiusSm
             color: retryHover.hovered ? Theme.surfaceHover : Theme.surface
@@ -126,13 +150,23 @@ Item {
             border.color: Theme.border
             activeFocusOnTab: true
 
-            Text {
-                id: retryTxt
+            RowLayout {
+                id: retryRow
                 anchors.centerIn: parent
-                text: "Retry"
-                color: Theme.text
-                font.pixelSize: 13
-                font.weight: Font.Medium
+                spacing: 6
+                VectorIcon {
+                    width: 13
+                    height: 13
+                    iconColor: Theme.accentText
+                    pathData: Icons.iconRefresh
+                }
+                Text {
+                    id: retryTxt
+                    text: "Retry"
+                    color: Theme.text
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                }
             }
             HoverHandler { id: retryHover }
             MouseArea {
@@ -150,17 +184,29 @@ Item {
         }
     }
 
-    Text {
+    ColumnLayout {
         anchors.centerIn: parent
         width: Math.min(380, parent.width - 48)
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.WordWrap
+        spacing: 12
         visible: root.songs.length === 0 && !app.libraryLoading && !app.songsLoading
                  && !app.libraryError && !app.songsError
-        text: app.signedIn
-              ? (app.songsLoaded ? "No songs in your library yet." : "No songs loaded.")
-              : "Sign in to Apple Music to view your songs."
-        color: Theme.textMuted
-        font.pixelSize: 13
+
+        IconBadge {
+            Layout.alignment: Qt.AlignHCenter
+            size: 40
+            iconSize: 20
+            iconPath: app.signedIn ? Icons.iconSongs : Icons.iconLogin
+        }
+
+        Text {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: app.signedIn
+                  ? (app.songsLoaded ? "No songs in your library yet." : "No songs loaded.")
+                  : "Sign in to Apple Music to view your songs."
+            color: Theme.textMuted
+            font.pixelSize: 13
+        }
     }
 }

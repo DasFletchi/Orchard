@@ -11,7 +11,11 @@ Rectangle {
                               ? Theme.textDim
                               : (active ? Theme.accent : (hover.hovered || activeFocus ? Theme.text : Theme.textMuted))
     property string tooltip: ""
+    property string accessibleName: ""
     property color ringColor: Theme.focusRing
+
+    Accessible.role: Accessible.Button
+    Accessible.name: root.accessibleName || root.tooltip || "Button"
 
     signal clicked()
 

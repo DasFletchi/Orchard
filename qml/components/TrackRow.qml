@@ -51,8 +51,8 @@ Rectangle {
                 filled: true
                 iconColor: root.isCurrent ? Theme.accent : Theme.text
                 pathData: (root.isCurrent && root.isPlaying)
-                          ? "M6 5h4v14H6z M14 5h4v14h-4z"
-                          : "M6 4l14 8-14 8z"
+                          ? Icons.iconPause
+                          : Icons.iconPlay
             }
         }
 
@@ -130,7 +130,8 @@ Rectangle {
             implicitWidth: 26
             implicitHeight: 26
             iconSize: 14
-            iconPath: "M12 5v14 M5 12h14"
+            iconPath: Icons.iconPlus
+            accessibleName: "Add to queue"
             onClicked: root.queueAddClicked()
         }
 

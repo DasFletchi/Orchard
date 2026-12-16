@@ -234,15 +234,12 @@ Window {
             clip: true
             z: 1
 
-            // Ambient tint from the current cover, under the page content.
+            // Blue ambient glow under the page content while a track plays.
             Rectangle {
                 anchors.fill: parent
-                opacity: app.hasActiveTrack && (app.currentTrack.bgColor || "") !== "" ? 0.10 : 0.0
+                opacity: app.hasActiveTrack ? 0.22 : 0.0
                 gradient: Gradient {
-                    GradientStop {
-                        position: 0.0
-                        color: (app.currentTrack.bgColor || "") !== "" ? app.currentTrack.bgColor : Theme.bg
-                    }
+                    GradientStop { position: 0.0; color: Theme.accent }
                     GradientStop { position: 0.88; color: Theme.bg }
                 }
                 Behavior on opacity { NumberAnimation { duration: 400 } }
@@ -303,7 +300,8 @@ Window {
 
                             IconButton {
                                 iconSize: 15
-                                iconPath: "M15 18l-6-6 6-6"
+                                iconPath: Icons.iconBack
+                                accessibleName: "Go back"
                                 enabled: win.navHistory.length > 0 || win.enjoyMode
                                 onClicked: win.navigateBack()
                             }
@@ -328,7 +326,7 @@ Window {
                                         width: 13
                                         height: 13
                                         iconColor: Theme.textDim
-                                        pathData: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3"
+                                        pathData: Icons.iconSearch
                                     }
 
                                     TextInput {
@@ -363,7 +361,7 @@ Window {
                                             anchors.fill: parent
                                             verticalAlignment: Text.AlignVCenter
                                             visible: searchBox.text === ""
-                                            text: win.isTiny ? "Search…" : "Search songs, albums, artists, playlists… (Ctrl+K)"
+                                            text: win.isTiny ? "Search…" : "Search songs, albums, artists… (Ctrl+K)"
                                             color: Theme.textDim
                                             font.pixelSize: 13
                                             elide: Text.ElideRight
@@ -375,7 +373,8 @@ Window {
                                         implicitWidth: 20
                                         implicitHeight: 20
                                         iconSize: 11
-                                        iconPath: "M18 6L6 18 M6 6l12 12"
+                                        iconPath: Icons.iconClose
+                                        accessibleName: "Clear search"
                                         onClicked: {
                                             searchBox.text = ""
                                             app.search("")
@@ -403,14 +402,16 @@ Window {
                             IconButton {
                                 visible: !win.isTiny
                                 iconSize: 15
-                                iconPath: "M21 12a9 9 0 1 1-2.64-6.36 M21 3v6h-6"
+                                iconPath: Icons.iconRefresh
+                                accessibleName: "Refresh"
                                 onClicked: win.currentPage === "discover" ? app.loadDiscover(true) : app.refreshAll()
                             }
 
                             IconButton {
                                 visible: win.isTiny
                                 iconSize: 15
-                                iconPath: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"
+                                iconPath: Icons.iconSettings
+                                accessibleName: "Settings"
                                 onClicked: win.settingsOpen = true
                             }
                         }
@@ -439,26 +440,36 @@ Window {
 
                             Repeater {
                                 model: [
-                                    { id: "library", label: "Library" },
-                                    { id: "songs", label: "Songs" },
-                                    { id: "liked", label: "Liked" },
-                                    { id: "discover", label: "Discover" }
+                                    { id: "library", label: "Library", icon: Icons.iconLibrary },
+                                    { id: "songs", label: "Songs", icon: Icons.iconSongs },
+                                    { id: "liked", label: "Liked", icon: Icons.iconHeart },
+                                    { id: "discover", label: "Discover", icon: Icons.iconDiscover }
                                 ]
                                 delegate: Rectangle {
                                     id: tabItem
                                     Layout.fillWidth: true
-                                    height: 28
-                                    radius: 5
+                                    height: 30
+                                    radius: Theme.radiusSm
                                     readonly property bool act: win.currentPage === modelData.id
-                                    color: act ? Theme.surfaceActive : "transparent"
+                                    color: act ? Theme.surfaceActive : (tabHover.hovered ? Theme.surfaceHover : "transparent")
                                     activeFocusOnTab: true
-                                    Text {
+                                    RowLayout {
                                         anchors.centerIn: parent
-                                        text: modelData.label
-                                        color: act || tabItem.activeFocus ? Theme.text : Theme.textMuted
-                                        font.pixelSize: 13
-                                        font.weight: act ? Font.DemiBold : Font.Medium
+                                        spacing: 5
+                                        VectorIcon {
+                                            width: 13
+                                            height: 13
+                                            iconColor: act ? Theme.accent : (tabItem.activeFocus ? Theme.text : Theme.textMuted)
+                                            pathData: modelData.icon
+                                        }
+                                        Text {
+                                            text: modelData.label
+                                            color: act || tabItem.activeFocus ? Theme.text : Theme.textMuted
+                                            font.pixelSize: 13
+                                            font.weight: act ? Font.DemiBold : Font.Medium
+                                        }
                                     }
+                                    HoverHandler { id: tabHover }
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
@@ -574,6 +585,7 @@ Window {
                             source: "views/CollectionGridView.qml"
                             onLoaded: {
                                 item.heading = Qt.binding(function() { return app.activeCategory.name || "Category" })
+                                item.headingIcon = Icons.iconGrid
                                 item.subheading = "Playlists"
                                 item.collections = Qt.binding(function() { return app.categoryPlaylists })
                                 item.loading = Qt.binding(function() { return app.categoryLoading })
@@ -644,18 +656,28 @@ Window {
 
                                 Rectangle {
                                     id: lyricsTab
-                                    height: 28
-                                    implicitWidth: lyrHdr.implicitWidth + 18
-                                    radius: 5
+                                    height: 30
+                                    implicitWidth: lyrRow.implicitWidth + 20
+                                    radius: Theme.radiusSm
                                     color: win.drawerTab === "lyrics" ? Theme.surfaceActive : "transparent"
                                     activeFocusOnTab: true
-                                    Text {
-                                        id: lyrHdr
+                                    RowLayout {
+                                        id: lyrRow
                                         anchors.centerIn: parent
-                                        text: "Lyrics"
-                                        color: win.drawerTab === "lyrics" || lyricsTab.activeFocus ? Theme.text : Theme.textMuted
-                                        font.pixelSize: 13
-                                        font.weight: Font.Medium
+                                        spacing: 6
+                                        VectorIcon {
+                                            width: 13
+                                            height: 13
+                                            iconColor: win.drawerTab === "lyrics" || lyricsTab.activeFocus ? Theme.accent : Theme.textMuted
+                                            pathData: Icons.iconLyrics
+                                        }
+                                        Text {
+                                            id: lyrHdr
+                                            text: "Lyrics"
+                                            color: win.drawerTab === "lyrics" || lyricsTab.activeFocus ? Theme.text : Theme.textMuted
+                                            font.pixelSize: 13
+                                            font.weight: Font.Medium
+                                        }
                                     }
                                     MouseArea {
                                         anchors.fill: parent
@@ -673,18 +695,28 @@ Window {
 
                                 Rectangle {
                                     id: listeningTab
-                                    height: 28
-                                    implicitWidth: queHdr.implicitWidth + 18
-                                    radius: 5
+                                    height: 30
+                                    implicitWidth: queRow.implicitWidth + 20
+                                    radius: Theme.radiusSm
                                     color: win.drawerTab === "listening" ? Theme.surfaceActive : "transparent"
                                     activeFocusOnTab: true
-                                    Text {
-                                        id: queHdr
+                                    RowLayout {
+                                        id: queRow
                                         anchors.centerIn: parent
-                                        text: "Listening"
-                                        color: win.drawerTab === "listening" || listeningTab.activeFocus ? Theme.text : Theme.textMuted
-                                        font.pixelSize: 13
-                                        font.weight: Font.Medium
+                                        spacing: 6
+                                        VectorIcon {
+                                            width: 13
+                                            height: 13
+                                            iconColor: win.drawerTab === "listening" || listeningTab.activeFocus ? Theme.accent : Theme.textMuted
+                                            pathData: Icons.iconListening
+                                        }
+                                        Text {
+                                            id: queHdr
+                                            text: "Listening"
+                                            color: win.drawerTab === "listening" || listeningTab.activeFocus ? Theme.text : Theme.textMuted
+                                            font.pixelSize: 13
+                                            font.weight: Font.Medium
+                                        }
                                     }
                                     MouseArea {
                                         anchors.fill: parent
@@ -706,7 +738,8 @@ Window {
                                     implicitWidth: 26
                                     implicitHeight: 26
                                     iconSize: 14
-                                    iconPath: "M18 6L6 18 M6 6l12 12"
+                                    iconPath: Icons.iconClose
+                                    accessibleName: "Close panel"
                                     onClicked: win.drawerTab = ""
                                 }
                             }
@@ -751,18 +784,29 @@ Window {
                             anchors.leftMargin: 12
                             anchors.rightMargin: 10
                             spacing: 6
-                            Text {
+                            RowLayout {
                                 Layout.fillWidth: true
-                                text: win.drawerTab === "lyrics" ? "Lyrics" : "Listening"
-                                color: Theme.text
-                                font.pixelSize: 13
-                                font.weight: Font.DemiBold
+                                spacing: 7
+                                VectorIcon {
+                                    width: 14
+                                    height: 14
+                                    iconColor: Theme.accent
+                                    pathData: win.drawerTab === "lyrics" ? Icons.iconLyrics : Icons.iconListening
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: win.drawerTab === "lyrics" ? "Lyrics" : "Listening"
+                                    color: Theme.text
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                }
                             }
                             IconButton {
                                 implicitWidth: 26
                                 implicitHeight: 26
                                 iconSize: 14
-                                iconPath: "M18 6L6 18 M6 6l12 12"
+                                iconPath: Icons.iconClose
+                                accessibleName: "Close panel"
                                 onClicked: win.drawerTab = ""
                             }
                         }
@@ -809,9 +853,9 @@ Window {
                     anchors.fill: parent
                     visible: vinylDisc.status !== Image.Ready
                     radius: width / 2
-                    color: "#16171C"
+                    color: "#0E213D"
                     border.width: Math.max(1, Math.round(width * 0.007))
-                    border.color: "#33FFFFFF"
+                    border.color: "#334DA3FF"
                 }
 
                 Image {
@@ -862,12 +906,12 @@ Window {
                 anchors.bottom: parent.bottom
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottomMargin: 14
-                implicitWidth: toastTxt.width + 28
-                implicitHeight: toastTxt.implicitHeight + 18
+                implicitWidth: toastRow.implicitWidth + 28
+                implicitHeight: toastRow.implicitHeight + 18
                 radius: Theme.radiusMd
                 color: Theme.surfaceActive
                 border.width: 1
-                border.color: Theme.border
+                border.color: Theme.accentBorder
                 z: 40
 
                 TextMetrics {
@@ -876,17 +920,29 @@ Window {
                     text: app.statusMessage
                 }
 
-                Text {
-                    id: toastTxt
+                RowLayout {
+                    id: toastRow
                     anchors.centerIn: parent
-                    width: Math.min(toastMetrics.advanceWidth, win.width - 60)
-                    horizontalAlignment: Text.AlignHCenter
-                    text: app.statusMessage
-                    color: Theme.text
-                    font.pixelSize: 13
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 3
-                    elide: Text.ElideRight
+                    spacing: 8
+                    VectorIcon {
+                        Layout.alignment: Qt.AlignTop
+                        Layout.topMargin: 2
+                        width: 15
+                        height: 15
+                        iconColor: Theme.accent
+                        pathData: Icons.iconInfo
+                    }
+                    Text {
+                        id: toastTxt
+                        width: Math.min(toastMetrics.advanceWidth, win.width - 88)
+                        horizontalAlignment: Text.AlignLeft
+                        text: app.statusMessage
+                        color: Theme.text
+                        font.pixelSize: 13
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 3
+                        elide: Text.ElideRight
+                    }
                 }
             }
         }

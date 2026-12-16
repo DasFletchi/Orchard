@@ -48,7 +48,7 @@ Rectangle {
             width: Math.min(parent.width, parent.height) * 0.36
             height: width
             iconColor: Theme.textDim
-            pathData: "M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"
+            pathData: Icons.iconSongs
         }
     }
 

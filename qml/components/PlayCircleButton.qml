@@ -48,8 +48,8 @@ Rectangle {
         filled: true
         iconColor: playHov.hovered ? Theme.text : Theme.bg
         pathData: root.playing
-            ? "M6 5h4v14H6z M14 5h4v14h-4z"
-            : "M7 4l13 8-13 8z"
+            ? Icons.iconPause
+            : Icons.iconPlay
     }
 
     // Buffering indicator: a rotating arc while the engine fetches segments.
@@ -63,7 +63,7 @@ Rectangle {
             anchors.fill: parent
             filled: false
             iconColor: playHov.hovered ? Theme.text : Theme.bg
-            pathData: "M21 12a9 9 0 1 1-6.36-8.36"
+            pathData: Icons.iconSpinner
             // The rotated item caches its raster once; rotating a texture avoids
             // re-rendering the small stroked arc on every animation frame.
             layer.enabled: root.showSpinner && !app.reduceMotion

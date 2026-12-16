@@ -14,13 +14,20 @@ Rectangle {
     radius: Theme.radiusMd
     color: Theme.surface
     border.width: 1
-    border.color: Theme.border
+    border.color: Theme.accentBorder
 
     RowLayout {
         id: bannerRow
         anchors.fill: parent
-        anchors.margins: 16
+        anchors.margins: 14
         spacing: 12
+
+        IconBadge {
+            Layout.alignment: Qt.AlignVCenter
+            size: 38
+            iconSize: 19
+            iconPath: Icons.iconUser
+        }
 
         ColumnLayout {
             Layout.fillWidth: true
@@ -43,19 +50,29 @@ Rectangle {
 
         Rectangle {
             id: loginBtn
-            implicitWidth: loginText.implicitWidth + 24
+            implicitWidth: loginRow.implicitWidth + 24
             height: 32
             radius: Theme.radiusSm
             color: loginHover.hovered ? Theme.accentFillHover : Theme.accentFill
             activeFocusOnTab: true
 
-            Text {
-                id: loginText
+            RowLayout {
+                id: loginRow
                 anchors.centerIn: parent
-                text: app.authHelperAvailable ? "Sign In" : "Enter Token"
-                color: Theme.text
-                font.pixelSize: 13
-                font.weight: Font.DemiBold
+                spacing: 6
+                VectorIcon {
+                    width: 13
+                    height: 13
+                    iconColor: Theme.text
+                    pathData: app.authHelperAvailable ? Icons.iconLogin : Icons.iconKey
+                }
+                Text {
+                    id: loginText
+                    text: app.authHelperAvailable ? "Sign In" : "Enter Token"
+                    color: Theme.text
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                }
             }
             HoverHandler { id: loginHover }
             MouseArea {

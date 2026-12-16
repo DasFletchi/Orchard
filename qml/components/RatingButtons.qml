@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import "../theme"
 
 /// Like / don't-like control for one song or album. The state comes from the
 /// single ratings map, so every surface showing the same item stays in sync.
@@ -30,22 +31,22 @@ RowLayout {
     IconButton {
         implicitWidth: root.iconSize + 14
         implicitHeight: root.iconSize + 14
-        Accessible.name: root.rating === 1 ? "Remove like" : "Like"
+        accessibleName: root.rating === 1 ? "Remove like" : "Like"
         active: root.rating === 1
         filled: root.rating === 1
         iconSize: root.iconSize
-        iconPath: "M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"
+        iconPath: Icons.iconHeart
         onClicked: root.apply(root.rating === 1 ? 0 : 1)
     }
 
     IconButton {
         implicitWidth: root.iconSize + 14
         implicitHeight: root.iconSize + 14
-        Accessible.name: root.rating === -1 ? "Remove dislike" : "Dislike"
+        accessibleName: root.rating === -1 ? "Remove dislike" : "Dislike"
         active: root.rating === -1
         filled: root.rating === -1
         iconSize: root.iconSize
-        iconPath: "M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9A2 2 0 0 0 4.3 15H10z M17 2h2.7A2.3 2.3 0 0 1 22 4.3v7A2.3 2.3 0 0 1 19.7 13H17"
+        iconPath: Icons.iconThumbDown
         onClicked: root.apply(root.rating === -1 ? 0 : -1)
     }
 }

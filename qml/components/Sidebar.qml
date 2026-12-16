@@ -124,22 +124,22 @@ Rectangle {
             NavItem {
                 navId: "library"
                 label: "Library"
-                iconPath: "M12 8v4l3 2 M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"
+                iconPath: Icons.iconLibrary
             }
             NavItem {
                 navId: "songs"
                 label: "All Songs"
-                iconPath: "M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"
+                iconPath: Icons.iconSongs
             }
             NavItem {
                 navId: "liked"
                 label: "Liked"
-                iconPath: "M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"
+                iconPath: Icons.iconHeart
             }
             NavItem {
                 navId: "discover"
                 label: "Discover"
-                iconPath: "M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"
+                iconPath: Icons.iconDiscover
             }
         }
 
@@ -150,12 +150,21 @@ Rectangle {
             Layout.fillHeight: true
             spacing: 4
 
-            Text {
+            RowLayout {
                 Layout.leftMargin: 12
-                text: "Playlists"
-                color: Theme.textMuted
-                font.pixelSize: 13
-                font.weight: Font.DemiBold
+                spacing: 6
+                VectorIcon {
+                    width: 13
+                    height: 13
+                    iconColor: Theme.accent
+                    pathData: Icons.iconPlaylist
+                }
+                Text {
+                    text: "Playlists"
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                }
             }
 
             ListView {
@@ -176,15 +185,25 @@ Rectangle {
                     color: plHover.hovered ? Theme.surfaceHover : "transparent"
                     activeFocusOnTab: true
 
-                    Text {
+                    RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 12
+                        anchors.leftMargin: 10
                         anchors.rightMargin: 8
-                        verticalAlignment: Text.AlignVCenter
-                        text: modelData.title || ""
-                        color: plHover.hovered || plRow.activeFocus ? Theme.text : Theme.textMuted
-                        font.pixelSize: 13
-                        elide: Text.ElideRight
+                        spacing: 8
+                        VectorIcon {
+                            width: 13
+                            height: 13
+                            iconColor: plHover.hovered || plRow.activeFocus ? Theme.accent : Theme.textDim
+                            pathData: Icons.iconPlaylist
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            verticalAlignment: Text.AlignVCenter
+                            text: modelData.title || ""
+                            color: plHover.hovered || plRow.activeFocus ? Theme.text : Theme.textMuted
+                            font.pixelSize: 13
+                            elide: Text.ElideRight
+                        }
                     }
                     HoverHandler { id: plHover }
                     MouseArea {
@@ -222,26 +241,37 @@ Rectangle {
                 implicitWidth: 30
                 implicitHeight: 30
                 iconSize: 15
-                iconPath: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"
+                iconPath: Icons.iconSettings
+                accessibleName: "Settings"
                 onClicked: root.settingsClicked()
             }
 
             Rectangle {
                 id: loginButton
                 visible: !app.signedIn && !root.compactRail
-                implicitWidth: loginLabel.implicitWidth + 18
-                height: 26
+                implicitWidth: loginRow.implicitWidth + 20
+                height: 28
                 radius: Theme.radiusSm
                 color: loginHover.hovered ? Theme.surfaceHover : "transparent"
                 activeFocusOnTab: true
 
-                Text {
-                    id: loginLabel
+                RowLayout {
+                    id: loginRow
                     anchors.centerIn: parent
-                    text: app.authHelperAvailable ? "Sign In" : "Token"
-                    color: loginHover.hovered || loginButton.activeFocus ? Theme.text : Theme.textMuted
-                    font.pixelSize: 13
-                    font.weight: Font.Medium
+                    spacing: 6
+                    VectorIcon {
+                        width: 13
+                        height: 13
+                        iconColor: loginHover.hovered || loginButton.activeFocus ? Theme.accent : Theme.textMuted
+                        pathData: app.authHelperAvailable ? Icons.iconLogin : Icons.iconKey
+                    }
+                    Text {
+                        id: loginLabel
+                        text: app.authHelperAvailable ? "Sign In" : "Token"
+                        color: loginHover.hovered || loginButton.activeFocus ? Theme.text : Theme.textMuted
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
+                    }
                 }
                 HoverHandler { id: loginHover }
                 MouseArea {
@@ -266,7 +296,8 @@ Rectangle {
                 implicitWidth: 30
                 implicitHeight: 30
                 iconSize: 15
-                iconPath: "M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M19 8v6 M22 11h-6"
+                iconPath: Icons.iconUserPlus
+                accessibleName: "Sign in"
                 onClicked: root.loginClicked()
             }
         }

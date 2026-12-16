@@ -18,13 +18,26 @@ Item {
     }
     readonly property var recent: app.history || []
 
-    component SectionTitle: Text {
+    component SectionTitle: RowLayout {
+        id: titleRoot
+        property string text: ""
+        property string iconPath: ""
         Layout.fillWidth: true
-        color: Theme.textDim
-        font.pixelSize: 11
-        font.weight: Font.DemiBold
-        font.letterSpacing: 1.3
-        text: ""
+        spacing: 6
+        VectorIcon {
+            width: 12
+            height: 12
+            iconColor: Theme.accent
+            pathData: titleRoot.iconPath
+        }
+        Text {
+            Layout.fillWidth: true
+            text: titleRoot.text
+            color: Theme.textDim
+            font.pixelSize: 11
+            font.weight: Font.DemiBold
+            font.letterSpacing: 1.3
+        }
     }
 
     component TrackLine: Rectangle {
@@ -95,15 +108,25 @@ Item {
                 implicitHeight: 24
                 iconSize: 12
                 iconPath: line.trailing
+                accessibleName: "Remove from recently played"
                 onClicked: line.removeRequested()
             }
 
-            Text {
+            RowLayout {
                 visible: line.current
-                text: "Playing"
-                color: Theme.accentText
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
+                spacing: 4
+                VectorIcon {
+                    width: 11
+                    height: 11
+                    iconColor: Theme.accent
+                    pathData: Icons.iconEqualizer
+                }
+                Text {
+                    text: "Playing"
+                    color: Theme.accentText
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                }
             }
         }
 
@@ -144,7 +167,7 @@ Item {
             spacing: 6
 
             // NOW PLAYING -----------------------------------------------------
-            SectionTitle { text: "NOW PLAYING" }
+            SectionTitle { text: "NOW PLAYING"; iconPath: Icons.iconEqualizer }
 
             TrackLine {
                 visible: app.hasActiveTrack
@@ -153,13 +176,25 @@ Item {
                 onJump: app.togglePlayPause()
             }
 
-            Text {
+            RowLayout {
                 visible: !app.hasActiveTrack
                 Layout.fillWidth: true
                 Layout.topMargin: 2
-                text: "Nothing playing."
-                color: Theme.textMuted
-                font.pixelSize: 13
+                spacing: 6
+                VectorIcon {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 2
+                    width: 13
+                    height: 13
+                    iconColor: Theme.textDim
+                    pathData: Icons.iconInfo
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Nothing playing."
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                }
             }
 
             Item { Layout.preferredHeight: 6 }
@@ -167,7 +202,7 @@ Item {
             // UP NEXT ---------------------------------------------------------
             RowLayout {
                 Layout.fillWidth: true
-                SectionTitle { Layout.fillWidth: true; text: "UP NEXT" }
+                SectionTitle { Layout.fillWidth: true; text: "UP NEXT"; iconPath: Icons.iconList }
                 Text {
                     visible: root.upNext.length > 0
                     text: root.upNext.length
@@ -181,21 +216,33 @@ Item {
                 delegate: TrackLine {
                     track: modelData || ({})
                     number: app.queueIndex + 2 + index
-                    trailing: "M18 6L6 18 M6 6l12 12"
+                    trailing: Icons.iconClose
                     onJump: app.jumpToQueueIndex(app.queueIndex + 1 + index)
                     onRemoveRequested: app.removeFromQueue(app.queueIndex + 1 + index)
                 }
             }
 
-            Text {
+            RowLayout {
                 visible: root.upNext.length === 0
                 Layout.fillWidth: true
                 Layout.topMargin: 2
-                text: app.stationMode ? "The station picks the next tracks as it goes."
-                                      : "Nothing queued after this track."
-                color: Theme.textMuted
-                font.pixelSize: 13
-                wrapMode: Text.WordWrap
+                spacing: 6
+                VectorIcon {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 2
+                    width: 13
+                    height: 13
+                    iconColor: Theme.textDim
+                    pathData: app.stationMode ? Icons.iconRadio : Icons.iconList
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: app.stationMode ? "The station picks the next tracks as it goes."
+                                          : "Nothing queued after this track."
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                }
             }
 
             Item { Layout.preferredHeight: 10 }
@@ -203,21 +250,41 @@ Item {
             // RECENTLY PLAYED -------------------------------------------------
             RowLayout {
                 Layout.fillWidth: true
-                SectionTitle { Layout.fillWidth: true; text: "RECENTLY PLAYED" }
+                SectionTitle { Layout.fillWidth: true; text: "RECENTLY PLAYED"; iconPath: Icons.iconHistory }
 
-                Text {
+                Rectangle {
                     id: clearHistoryBtn
                     visible: root.recent.length > 0
-                    text: "Clear"
+                    implicitWidth: clearHistoryRow.implicitWidth + 14
+                    height: 22
+                    radius: 5
                     color: clearHistoryHover.hovered || clearHistoryBtn.activeFocus
-                           ? Theme.text : Theme.textDim
-                    font.pixelSize: 11
+                           ? Theme.surfaceHover : "transparent"
                     activeFocusOnTab: visible
+
+                    RowLayout {
+                        id: clearHistoryRow
+                        anchors.centerIn: parent
+                        spacing: 4
+                        VectorIcon {
+                            width: 11
+                            height: 11
+                            iconColor: clearHistoryHover.hovered || clearHistoryBtn.activeFocus
+                                       ? Theme.accentText : Theme.textDim
+                            pathData: Icons.iconTrash
+                        }
+                        Text {
+                            text: "Clear"
+                            color: clearHistoryHover.hovered || clearHistoryBtn.activeFocus
+                                   ? Theme.text : Theme.textDim
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                        }
+                    }
 
                     HoverHandler { id: clearHistoryHover }
                     MouseArea {
                         anchors.fill: parent
-                        anchors.margins: -4
                         cursorShape: Qt.PointingHandCursor
                         onClicked: app.clearHistory()
                     }
@@ -227,6 +294,7 @@ Item {
                             event.accepted = true
                         }
                     }
+                    FocusRing { target: clearHistoryBtn; targetRadius: clearHistoryBtn.radius }
                 }
             }
 
@@ -240,13 +308,25 @@ Item {
                 }
             }
 
-            Text {
+            RowLayout {
                 visible: root.recent.length === 0
                 Layout.fillWidth: true
                 Layout.topMargin: 2
-                text: "Nothing played yet."
-                color: Theme.textMuted
-                font.pixelSize: 13
+                spacing: 6
+                VectorIcon {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 2
+                    width: 13
+                    height: 13
+                    iconColor: Theme.textDim
+                    pathData: Icons.iconHistory
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Nothing played yet."
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                }
             }
         }
     }

@@ -11,7 +11,7 @@ Rectangle {
     // path, so it opens right away instead of the dead "Anmelden" button.
     property bool advancedOpen: !app.authHelperAvailable
 
-    color: "#AA000000"
+    color: "#B305142B"
     anchors.fill: parent
     z: 50
     focus: visible
@@ -32,9 +32,9 @@ Rectangle {
         width: 38
         height: 20
         radius: 10
-        color: toggle.checked ? Theme.success : Theme.surface
+        color: toggle.checked ? Theme.accentFill : Theme.surface
         border.width: 1
-        border.color: toggle.checked ? Theme.success : Theme.border
+        border.color: toggle.checked ? Theme.accent : Theme.border
         activeFocusOnTab: true
 
         Rectangle {
@@ -43,10 +43,19 @@ Rectangle {
             radius: 7
             y: 2
             x: toggle.checked ? 21 : 3
-            color: toggle.checked ? Theme.bg : Theme.textMuted
+            color: toggle.checked ? Theme.text : Theme.textMuted
             Behavior on x {
                 enabled: !app.reduceMotion
                 NumberAnimation { duration: 120 }
+            }
+            VectorIcon {
+                anchors.centerIn: parent
+                width: 9
+                height: 9
+                visible: toggle.checked
+                strokeW: 3.2
+                iconColor: Theme.accentFill
+                pathData: Icons.iconCheck
             }
         }
         MouseArea {
@@ -87,11 +96,18 @@ Rectangle {
 
             ColumnLayout {
                 id: cardCol
-                width: parent.width
+                // Leave a gutter so the overlay scrollbar never covers buttons.
+                width: Math.max(0, parent.width - 12)
                 spacing: 16
 
                 RowLayout {
                     Layout.fillWidth: true
+                    spacing: 10
+                    IconBadge {
+                        size: 32
+                        iconSize: 16
+                        iconPath: Icons.iconSliders
+                    }
                     Text {
                         Layout.fillWidth: true
                         text: "Settings"
@@ -101,7 +117,8 @@ Rectangle {
                     }
                     IconButton {
                         iconSize: 15
-                        iconPath: "M18 6L6 18 M6 6l12 12"
+                        iconPath: Icons.iconClose
+                        accessibleName: "Close settings"
                         onClicked: root.closeRequested()
                     }
                 }
@@ -113,11 +130,20 @@ Rectangle {
                     Layout.fillWidth: true
                     spacing: 8
 
-                    Text {
-                        text: "Apple Music Account"
-                        color: Theme.textMuted
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
+                    RowLayout {
+                        spacing: 7
+                        VectorIcon {
+                            width: 14
+                            height: 14
+                            iconColor: Theme.accent
+                            pathData: Icons.iconUser
+                        }
+                        Text {
+                            text: "Apple Music Account"
+                            color: Theme.textMuted
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
                     }
 
                     RowLayout {
@@ -133,7 +159,7 @@ Rectangle {
 
                         Rectangle {
                             id: authBtn
-                            implicitWidth: authBtnTxt.implicitWidth + 20
+                            implicitWidth: authRow.implicitWidth + 22
                             height: 30
                             radius: Theme.radiusSm
                             color: app.signedIn
@@ -144,13 +170,23 @@ Rectangle {
                             activeFocusOnTab: true
                             visible: app.signedIn || app.authHelperAvailable
 
-                            Text {
-                                id: authBtnTxt
+                            RowLayout {
+                                id: authRow
                                 anchors.centerIn: parent
-                                text: app.signedIn ? "Sign Out" : "Sign In"
-                                color: Theme.text
-                                font.pixelSize: 13
-                                font.weight: Font.Medium
+                                spacing: 6
+                                VectorIcon {
+                                    width: 13
+                                    height: 13
+                                    iconColor: Theme.text
+                                    pathData: app.signedIn ? Icons.iconLogout : Icons.iconLogin
+                                }
+                                Text {
+                                    id: authBtnTxt
+                                    text: app.signedIn ? "Sign Out" : "Sign In"
+                                    color: Theme.text
+                                    font.pixelSize: 13
+                                    font.weight: Font.Medium
+                                }
                             }
                             HoverHandler { id: authHover }
                             MouseArea {
@@ -189,6 +225,12 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: 8
 
+                        VectorIcon {
+                            width: 14
+                            height: 14
+                            iconColor: Theme.accentText
+                            pathData: Icons.iconKey
+                        }
                         Text {
                             Layout.fillWidth: true
                             text: "Advanced"
@@ -200,7 +242,8 @@ Rectangle {
                             implicitWidth: 26
                             implicitHeight: 26
                             iconSize: 13
-                            iconPath: root.advancedOpen ? "M18 15l-6-6-6 6" : "M6 9l6 6 6-6"
+                            iconPath: root.advancedOpen ? Icons.iconChevronUp : Icons.iconChevronDown
+                            accessibleName: root.advancedOpen ? "Collapse advanced settings" : "Expand advanced settings"
                             onClicked: root.advancedOpen = !root.advancedOpen
                         }
                     }
@@ -230,10 +273,19 @@ Rectangle {
                                 border.width: 1
                                 border.color: tokenInput.activeFocus ? Theme.accent : Theme.border
 
+                                VectorIcon {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 9
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 13
+                                    height: 13
+                                    iconColor: Theme.textDim
+                                    pathData: Icons.iconKey
+                                }
                                 TextInput {
                                     id: tokenInput
                                     anchors.fill: parent
-                                    anchors.leftMargin: 8
+                                    anchors.leftMargin: 28
                                     anchors.rightMargin: 8
                                     verticalAlignment: TextInput.AlignVCenter
                                     color: Theme.text
@@ -247,6 +299,7 @@ Rectangle {
                                     }
                                     Text {
                                         anchors.fill: parent
+                                        anchors.leftMargin: 28
                                         verticalAlignment: Text.AlignVCenter
                                         visible: tokenInput.text === ""
                                         text: "Paste music token…"
@@ -258,7 +311,7 @@ Rectangle {
 
                             Rectangle {
                                 id: tokenSetBtn
-                                implicitWidth: 74
+                                implicitWidth: tokenRow.implicitWidth + 20
                                 height: 30
                                 radius: Theme.radiusSm
                                 color: tokenHover.hovered ? Theme.surfaceHover : Theme.surface
@@ -266,11 +319,21 @@ Rectangle {
                                 border.color: Theme.border
                                 activeFocusOnTab: true
 
-                                Text {
+                                RowLayout {
+                                    id: tokenRow
                                     anchors.centerIn: parent
-                                    text: "Save"
-                                    color: Theme.text
-                                    font.pixelSize: 13
+                                    spacing: 5
+                                    VectorIcon {
+                                        width: 12
+                                        height: 12
+                                        iconColor: Theme.accentText
+                                        pathData: Icons.iconSave
+                                    }
+                                    Text {
+                                        text: "Save"
+                                        color: Theme.text
+                                        font.pixelSize: 13
+                                    }
                                 }
                                 HoverHandler { id: tokenHover }
                                 MouseArea {
@@ -299,17 +362,33 @@ Rectangle {
                 // Audio & Widevine Status
                 RowLayout {
                     Layout.fillWidth: true
+                    spacing: 7
+                    VectorIcon {
+                        width: 14
+                        height: 14
+                        iconColor: Theme.accent
+                        pathData: Icons.iconVolume
+                    }
                     Text {
                         Layout.fillWidth: true
                         text: "Audio"
                         color: Theme.textMuted
                         font.pixelSize: 13
                     }
-                    Text {
-                        text: app.hasWidevine ? "Ready" : "Widevine missing"
-                        color: app.hasWidevine ? Theme.success : Theme.warning
-                        font.pixelSize: 13
-                        font.weight: Font.Medium
+                    RowLayout {
+                        spacing: 5
+                        VectorIcon {
+                            width: 13
+                            height: 13
+                            iconColor: app.hasWidevine ? Theme.success : Theme.warning
+                            pathData: app.hasWidevine ? Icons.iconCheck : Icons.iconAlert
+                        }
+                        Text {
+                            text: app.hasWidevine ? "Ready" : "Widevine missing"
+                            color: app.hasWidevine ? Theme.success : Theme.warning
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                        }
                     }
                 }
 
@@ -322,6 +401,12 @@ Rectangle {
 
                     RowLayout {
                         Layout.fillWidth: true
+                        VectorIcon {
+                            width: 14
+                            height: 14
+                            iconColor: Theme.accent
+                            pathData: Icons.iconSliders
+                        }
                         Text {
                             Layout.fillWidth: true
                             text: "Sound-FX"
@@ -331,7 +416,7 @@ Rectangle {
                         }
                         Rectangle {
                             id: krankChip
-                            Layout.preferredWidth: 54
+                            Layout.preferredWidth: 62
                             height: 20
                             radius: 10
                             activeFocusOnTab: app.soundFxAvailable
@@ -342,13 +427,24 @@ Rectangle {
                             border.width: 1
                             border.color: app.bassBoost >= 0.99 && app.punchEnabled
                                           ? Theme.accent : Theme.border
-                            Text {
+                            RowLayout {
                                 anchors.centerIn: parent
-                                text: "Max"
-                                color: app.bassBoost >= 0.99 && app.punchEnabled
-                                       ? Theme.bg : Theme.textMuted
-                                font.pixelSize: 12
-                                font.weight: Font.Medium
+                                spacing: 3
+                                VectorIcon {
+                                    width: 11
+                                    height: 11
+                                    filled: true
+                                    iconColor: app.bassBoost >= 0.99 && app.punchEnabled
+                                               ? Theme.bg : Theme.textMuted
+                                    pathData: Icons.iconBolt
+                                }
+                                Text {
+                                    text: "Max"
+                                    color: app.bassBoost >= 0.99 && app.punchEnabled
+                                           ? Theme.bg : Theme.textMuted
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
                             }
                             MouseArea {
                                 anchors.fill: parent
@@ -373,6 +469,13 @@ Rectangle {
 
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 7
+                        VectorIcon {
+                            width: 14
+                            height: 14
+                            iconColor: Theme.accentText
+                            pathData: Icons.iconBass
+                        }
                         Text {
                             Layout.fillWidth: true
                             text: "Bass Boost"
@@ -402,6 +505,14 @@ Rectangle {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 10
+                        VectorIcon {
+                            Layout.alignment: Qt.AlignTop
+                            Layout.topMargin: 2
+                            width: 15
+                            height: 15
+                            iconColor: Theme.accentText
+                            pathData: Icons.iconPulse
+                        }
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 2
@@ -454,6 +565,13 @@ Rectangle {
 
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 7
+                        VectorIcon {
+                            width: 14
+                            height: 14
+                            iconColor: Theme.accentText
+                            pathData: Icons.iconVinyl
+                        }
                         Text {
                             Layout.fillWidth: true
                             text: "Vinyl disc in player"
@@ -495,6 +613,13 @@ Rectangle {
 
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 7
+                        VectorIcon {
+                            width: 14
+                            height: 14
+                            iconColor: Theme.accentText
+                            pathData: Icons.iconGamepad
+                        }
                         Text {
                             Layout.fillWidth: true
                             text: "Discord Rich Presence"
@@ -519,10 +644,19 @@ Rectangle {
                             border.width: 1
                             border.color: discordIdInput.activeFocus ? Theme.accent : Theme.border
 
+                            VectorIcon {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 9
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 13
+                                height: 13
+                                iconColor: Theme.textDim
+                                pathData: Icons.iconGamepad
+                            }
                             TextInput {
                                 id: discordIdInput
                                 anchors.fill: parent
-                                anchors.leftMargin: 8
+                                anchors.leftMargin: 28
                                 anchors.rightMargin: 8
                                 verticalAlignment: TextInput.AlignVCenter
                                 color: Theme.text
@@ -534,6 +668,7 @@ Rectangle {
                                 onAccepted: app.discordClientId = text
                                 Text {
                                     anchors.fill: parent
+                                    anchors.leftMargin: 28
                                     verticalAlignment: Text.AlignVCenter
                                     visible: discordIdInput.text === ""
                                     text: "Custom Application ID (optional)"
@@ -544,15 +679,29 @@ Rectangle {
                         }
                     }
 
-                    Text {
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: app.discordClientId.trim() === ""
-                              ? ("Status: " + app.discordStatus + " (uses Orchard's built-in Discord app)")
-                              : ("Status: " + app.discordStatus)
-                        color: app.discordStatus !== "Connected"
-                               ? Theme.textMuted : Theme.success
-                        font.pixelSize: 13
-                        wrapMode: Text.WordWrap
+                        spacing: 6
+                        VectorIcon {
+                            Layout.alignment: Qt.AlignTop
+                            Layout.topMargin: 2
+                            width: 13
+                            height: 13
+                            iconColor: app.discordStatus !== "Connected"
+                                       ? Theme.textMuted : Theme.success
+                            pathData: app.discordStatus !== "Connected"
+                                      ? Icons.iconInfo : Icons.iconCheck
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: app.discordClientId.trim() === ""
+                                  ? ("Status: " + app.discordStatus + " (uses Orchard's built-in Discord app)")
+                                  : ("Status: " + app.discordStatus)
+                            color: app.discordStatus !== "Connected"
+                                   ? Theme.textMuted : Theme.success
+                            font.pixelSize: 13
+                            wrapMode: Text.WordWrap
+                        }
                     }
                 }
             }

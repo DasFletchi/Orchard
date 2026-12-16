@@ -1,10 +1,11 @@
 import QtQuick
 import QtQuick.Shapes
+import "../theme"
 
 Shape {
     id: root
     property string pathData: ""
-    property color iconColor: "#F2F4F8"
+    property color iconColor: Theme.text
     property bool filled: false
     property real strokeW: 1.8
 

@@ -17,7 +17,6 @@ Item {
     readonly property bool loading: profile.loading === true
     readonly property bool failed: profile.error === true
     readonly property bool wide: width >= 880
-    readonly property string tint: profile.bgColor || ""
     readonly property var topSongs: chartSongs.length > 0 ? chartSongs.slice(0, 10)
                                                          : songs.slice(0, 10)
 
@@ -198,7 +197,7 @@ Item {
                 Layout.preferredWidth: 14
                 Layout.preferredHeight: 14
                 iconColor: albumHover.hovered ? Theme.text : Theme.textDim
-                pathData: "M9 18l6-6-6-6"
+                pathData: Icons.iconChevronRight
             }
         }
 
@@ -217,20 +216,16 @@ Item {
         FocusRing { target: albumRow; targetRadius: albumRow.radius }
     }
 
-    // Cover-tinted light behind the portrait. It fades into the page, so the
+    // Blue light behind the portrait. It fades into the page, so the
     // round portrait and the name stay the only loud elements.
     Rectangle {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         height: Math.min(520, parent.height * 0.74)
-        opacity: root.tint !== "" ? 0.22 : 0.0
-        Behavior on opacity { NumberAnimation { duration: 400 } }
+        opacity: 0.20
         gradient: Gradient {
-            GradientStop {
-                position: 0.0
-                color: root.tint !== "" ? root.tint : Theme.bg
-            }
+            GradientStop { position: 0.0; color: Theme.accent }
             GradientStop { position: 1.0; color: Theme.bg }
         }
     }
@@ -266,8 +261,8 @@ Item {
                         width: root.avatarSize + 26
                         height: width
                         radius: width / 2
-                        color: root.tint !== "" ? root.tint : Theme.surface
-                        opacity: 0.24
+                        color: Theme.accent
+                        opacity: 0.18
                     }
 
                     ArtistAvatar {
@@ -280,14 +275,23 @@ Item {
                     }
                 }
 
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    text: "ARTIST"
-                    color: Theme.textDim
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: 2.2
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 6
+                    VectorIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 12
+                        height: 12
+                        iconColor: Theme.accent
+                        pathData: Icons.iconMic
+                    }
+                    Text {
+                        text: "ARTIST"
+                        color: Theme.textDim
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: 2.2
+                    }
                 }
 
                 Text {
@@ -365,7 +369,7 @@ Item {
                                 height: 12
                                 filled: true
                                 iconColor: Theme.text
-                                pathData: "M6 4l14 8-14 8z"
+                                pathData: Icons.iconPlay
                             }
                             Text {
                                 id: playLabel
@@ -415,7 +419,7 @@ Item {
                                 width: 12
                                 height: 12
                                 iconColor: Theme.text
-                                pathData: "M16 3h5v5 M4 20L21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5"
+                                pathData: Icons.iconShuffle
                             }
                             Text {
                                 id: shuffleLabel
@@ -469,7 +473,13 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.bottomMargin: 4
-
+                        spacing: 7
+                        VectorIcon {
+                            width: 16
+                            height: 16
+                            iconColor: Theme.accent
+                            pathData: root.chartSongs.length > 0 ? Icons.iconTrending : Icons.iconSongs
+                        }
                         Text {
                             Layout.fillWidth: true
                             // Without the catalog chart the column shows the
@@ -513,7 +523,13 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.bottomMargin: 4
-
+                        spacing: 7
+                        VectorIcon {
+                            width: 16
+                            height: 16
+                            iconColor: Theme.accent
+                            pathData: Icons.iconDisc
+                        }
                         Text {
                             Layout.fillWidth: true
                             text: "Albums"
@@ -544,6 +560,14 @@ Item {
                 visible: root.songs.length === 0 && root.albums.length === 0
                 spacing: 12
 
+                IconBadge {
+                    Layout.alignment: Qt.AlignHCenter
+                    size: 40
+                    iconSize: 20
+                    iconPath: root.failed ? Icons.iconAlert : (root.loading ? Icons.iconRefresh : Icons.iconMic)
+                    iconColor: root.failed ? Theme.warning : Theme.accentText
+                }
+
                 Text {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
@@ -559,7 +583,7 @@ Item {
                     id: retryBtn
                     visible: root.failed
                     Layout.alignment: Qt.AlignHCenter
-                    implicitWidth: retryLabel.implicitWidth + 30
+                    implicitWidth: retryRow.implicitWidth + 30
                     height: 32
                     radius: 16
                     color: retryHover.hovered ? Theme.surfaceHover : Theme.surface
@@ -567,13 +591,23 @@ Item {
                     border.color: Theme.border
                     activeFocusOnTab: visible
 
-                    Text {
-                        id: retryLabel
+                    RowLayout {
+                        id: retryRow
                         anchors.centerIn: parent
-                        text: "Retry"
-                        color: Theme.text
-                        font.pixelSize: 13
-                        font.weight: Font.Medium
+                        spacing: 6
+                        VectorIcon {
+                            width: 13
+                            height: 13
+                            iconColor: Theme.accentText
+                            pathData: Icons.iconRefresh
+                        }
+                        Text {
+                            id: retryLabel
+                            text: "Retry"
+                            color: Theme.text
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                        }
                     }
                     HoverHandler { id: retryHover }
                     MouseArea {

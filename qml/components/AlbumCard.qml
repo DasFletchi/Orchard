@@ -35,6 +35,27 @@ Item {
                         || root.collection.artworkUrl || ""
             }
 
+            // Small blue type badge keeps every tile identifiable at rest.
+            Rectangle {
+                width: 24
+                height: 24
+                radius: 8
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.margins: 8
+                color: "#D90B1B33"
+                border.width: 1
+                border.color: Theme.accentBorder
+
+                VectorIcon {
+                    anchors.centerIn: parent
+                    width: 13
+                    height: 13
+                    iconColor: Theme.accentText
+                    pathData: root.collection.isPlaylist ? Icons.iconPlaylist : Icons.iconDisc
+                }
+            }
+
             // Subtle crisp play button on cover hover
             Rectangle {
                 visible: cardHover.hovered || playBtnHover.hovered
@@ -55,7 +76,7 @@ Item {
                     height: 14
                     filled: true
                     iconColor: playBtnHover.hovered ? Theme.text : Theme.bg
-                    pathData: "M6 4l14 8-14 8z"
+                    pathData: Icons.iconPlay
                 }
 
                 HoverHandler { id: playBtnHover }

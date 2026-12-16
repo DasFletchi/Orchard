@@ -7,6 +7,7 @@ import "../components"
 Item {
     id: root
     property string heading: ""
+    property string headingIcon: Icons.iconLibrary
     property string subheading: ""
     property string emptyText: ""
     property string loadErrorText: "Failed to load library."
@@ -78,6 +79,12 @@ Item {
                 RowLayout {
                     visible: root.collections.length > 0 || root.heading !== ""
                     Layout.fillWidth: true
+                    spacing: 12
+                    IconBadge {
+                        size: 38
+                        iconSize: 19
+                        iconPath: root.headingIcon
+                    }
                     Text {
                         Layout.fillWidth: true
                         text: root.heading
@@ -95,11 +102,20 @@ Item {
                 }
 
                 // Loading skeletons instead of a blank page on first library sync.
-                Text {
+                RowLayout {
                     visible: root.loading && root.collections.length === 0
-                    text: "Loading…"
-                    color: Theme.textMuted
-                    font.pixelSize: 13
+                    spacing: 6
+                    VectorIcon {
+                        width: 13
+                        height: 13
+                        iconColor: Theme.textMuted
+                        pathData: Icons.iconRefresh
+                    }
+                    Text {
+                        text: "Loading…"
+                        color: Theme.textMuted
+                        font.pixelSize: 13
+                    }
                 }
 
                 Grid {
@@ -147,16 +163,29 @@ Item {
                 Layout.topMargin: 8
                 spacing: 12
 
-                Text {
+                RowLayout {
                     Layout.fillWidth: true
-                    text: root.loadErrorText
-                    color: Theme.textMuted
-                    font.pixelSize: 13
+                    spacing: 7
+                    VectorIcon {
+                        Layout.alignment: Qt.AlignTop
+                        Layout.topMargin: 2
+                        width: 14
+                        height: 14
+                        iconColor: Theme.warning
+                        pathData: Icons.iconAlert
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.loadErrorText
+                        color: Theme.textMuted
+                        font.pixelSize: 13
+                        wrapMode: Text.WordWrap
+                    }
                 }
 
                 Rectangle {
                     id: libraryRetry
-                    implicitWidth: libraryRetryTxt.implicitWidth + 28
+                    implicitWidth: libraryRetryRow.implicitWidth + 28
                     height: 32
                     radius: Theme.radiusSm
                     color: libraryRetryHover.hovered ? Theme.surfaceHover : Theme.surface
@@ -164,13 +193,23 @@ Item {
                     border.color: Theme.border
                     activeFocusOnTab: true
 
-                    Text {
-                        id: libraryRetryTxt
+                    RowLayout {
+                        id: libraryRetryRow
                         anchors.centerIn: parent
-                        text: "Retry"
-                        color: Theme.text
-                        font.pixelSize: 13
-                        font.weight: Font.Medium
+                        spacing: 6
+                        VectorIcon {
+                            width: 13
+                            height: 13
+                            iconColor: Theme.accentText
+                            pathData: Icons.iconRefresh
+                        }
+                        Text {
+                            id: libraryRetryTxt
+                            text: "Retry"
+                            color: Theme.text
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                        }
                     }
                     HoverHandler { id: libraryRetryHover }
                     MouseArea {
@@ -188,16 +227,29 @@ Item {
                 }
             }
 
-            Text {
+            RowLayout {
                 visible: root.emptyText !== ""
                          && root.collections.length === 0
                          && !root.loadError
                          && !root.loading
                 Layout.fillWidth: true
                 Layout.topMargin: 8
-                text: root.emptyText
-                color: Theme.textMuted
-                font.pixelSize: 13
+                spacing: 8
+                VectorIcon {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 2
+                    width: 15
+                    height: 15
+                    iconColor: Theme.accent
+                    pathData: root.headingIcon
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: root.emptyText
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                }
             }
         }
     }

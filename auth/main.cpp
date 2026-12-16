@@ -109,30 +109,39 @@ QString buildMinimalAuthHtml(const QString& developerToken) {
   <style>
     html, body {
       margin: 0; padding: 0; height: 100%;
-      background: #0b0c0f; color: #f2f4f8;
+      background: #071224; color: #f3f8ff;
       font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
       display: flex; align-items: center; justify-content: center;
     }
     .card {
       width: 380px; padding: 28px; border-radius: 12px;
-      background: #14171d; border: 1px solid #262b36;
+      background: #0e2442; border: 1px solid #274c7b;
       text-align: center;
     }
+    .icon {
+      width: 46px; height: 46px; margin: 0 auto 14px; border-radius: 14px;
+      background: #122b50; border: 1px solid #2b5a94;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .icon svg { width: 24px; height: 24px; }
     h1 { font-size: 17px; margin: 0 0 8px; font-weight: 600; }
-    p { font-size: 13px; color: #8e96a8; line-height: 1.45; margin: 0 0 20px; }
+    p { font-size: 13px; color: #a9c2e6; line-height: 1.45; margin: 0 0 20px; }
     button {
-      background: #fa2d48; color: #fff; border: 0; border-radius: 8px;
+      background: #1a66d6; color: #fff; border: 0; border-radius: 8px;
       padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer;
     }
-    button:hover { background: #ff3e57; }
-    a { color: #8e96a8; font-size: 12px; }
-    #status { margin-top: 14px; font-size: 12px; color: #8e96a8; }
+    button:hover { background: #1457bf; }
+    a { color: #8cc8ff; font-size: 12px; }
+    #status { margin-top: 14px; font-size: 12px; color: #86a9d6; }
     #fallback { margin-top: 10px; display: none; }
   </style>
   <script src="https://music.apple.com/includes/js-cdn/musickit/v3/musickit.js"></script>
 </head>
 <body>
   <div class="card">
+    <div class="icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#8cc8ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+    </div>
     <h1>Sign in to Apple Music</h1>
     <p>Sign in with your Apple Account in the Apple window. This window will close automatically afterward.</p>
     <button id="btn" onclick="startAuth()">Open Apple Sign-In Window</button>

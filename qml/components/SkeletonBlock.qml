@@ -5,8 +5,8 @@ Rectangle {
     id: root
     property int cornerRadius: Theme.radiusSm
     radius: cornerRadius
-    // Light enough to be perceptible on #0B0C0F (about 2.7:1 at rest,
-    // 3.7:1 at the shimmer peak) without looking like real content.
+    // Light enough to be perceptible on the navy background without
+    // looking like real content.
     color: Theme.textDim
     opacity: 0.30
 

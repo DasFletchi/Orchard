@@ -37,7 +37,7 @@ Item {
         width: Math.min(parent.width, parent.height) * 0.38
         height: width
         iconColor: Theme.textDim
-        pathData: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"
+        pathData: Icons.iconUser
     }
 
     // Hairline ring above the image, same radius as the base circle.

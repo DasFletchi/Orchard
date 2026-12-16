@@ -8,7 +8,6 @@ Rectangle {
     signal closeRequested()
 
     readonly property bool stacked: width < 760
-    readonly property string trackBg: app.currentTrack.bgColor || ""
     // The cover is the stage. It grows with both axes but never eats the
     // lyrics column, and it is centred in its half instead of hugging the
     // left edge.
@@ -26,23 +25,34 @@ Rectangle {
     }
 
     component QualityBadge: Rectangle {
+        id: qualityBadge
         property string label: app.qualityLabel
         visible: app.hasActiveTrack && label !== ""
-        implicitWidth: qualityText.implicitWidth + 12
-        implicitHeight: 18
-        Layout.preferredHeight: 18
-        radius: 4
-        color: Theme.surface
+        implicitWidth: qualityRow.implicitWidth + 14
+        implicitHeight: 20
+        Layout.preferredHeight: 20
+        radius: 5
+        color: Theme.accentSoft
         border.width: 1
-        border.color: Theme.borderSubtle
-        Text {
-            id: qualityText
+        border.color: Theme.accentBorder
+        RowLayout {
+            id: qualityRow
             anchors.centerIn: parent
-            text: parent.label
-            color: Theme.textDim
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            font.features: ({ "tnum": 1 })
+            spacing: 4
+            VectorIcon {
+                width: 11
+                height: 11
+                iconColor: Theme.accent
+                pathData: Icons.iconSparkle
+            }
+            Text {
+                id: qualityText
+                text: qualityBadge.label
+                color: Theme.accentText
+                font.pixelSize: 11
+                font.weight: Font.Medium
+                font.features: ({ "tnum": 1 })
+            }
         }
     }
 
@@ -89,14 +99,16 @@ Rectangle {
             IconButton {
                 active: app.shuffleMode
                 iconSize: controls.small ? 14 : 15
-                iconPath: "M16 3h5v5 M4 20L21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5"
+                iconPath: Icons.iconShuffle
+                accessibleName: "Shuffle"
                 onClicked: app.shuffleMode = !app.shuffleMode
             }
             IconButton {
                 iconSize: controls.small ? 16 : 18
                 filled: true
                 iconColor: Theme.text
-                iconPath: "M6 5h2v14H6z M9.5 12L20 19V5z"
+                iconPath: Icons.iconPrev
+                accessibleName: "Previous track"
                 onClicked: app.previousTrack()
             }
             PlayCircleButton {
@@ -107,28 +119,26 @@ Rectangle {
                 iconSize: controls.small ? 16 : 18
                 filled: true
                 iconColor: Theme.text
-                iconPath: "M16 5h2v14h-2z M6 5v14l10.5-7z"
+                iconPath: Icons.iconNext
+                accessibleName: "Next track"
                 onClicked: app.nextTrack()
             }
             IconButton {
                 active: app.repeatMode
                 iconSize: controls.small ? 14 : 15
-                iconPath: "M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3"
+                iconPath: Icons.iconRepeat
+                accessibleName: "Repeat"
                 onClicked: app.repeatMode = !app.repeatMode
             }
         }
     }
 
-    // Subtle GPU gradient tinted by Apple's dominant cover color (0% CPU)
+    // Subtle blue stage gradient (0% CPU)
     Rectangle {
         anchors.fill: parent
-        opacity: root.trackBg !== "" ? 0.24 : 0.08
-        Behavior on opacity {
-            enabled: !app.reduceMotion
-            NumberAnimation { duration: 400 }
-        }
+        opacity: 0.24
         gradient: Gradient {
-            GradientStop { position: 0.0; color: root.trackBg !== "" ? root.trackBg : Theme.accent }
+            GradientStop { position: 0.0; color: Theme.accent }
             GradientStop { position: 0.72; color: Theme.bg }
         }
     }
@@ -146,7 +156,8 @@ Rectangle {
 
         IconButton {
             iconSize: 16
-            iconPath: "M8 3v3a2 2 0 0 1-2 2H3 M21 8h-3a2 2 0 0 1-2-2V3 M3 16h3a2 2 0 0 1 2 2v3 M16 21v-3a2 2 0 0 1 2-2h3"
+            iconPath: Icons.iconCollapse
+            accessibleName: "Exit enjoy mode"
             onClicked: root.closeRequested()
         }
     }

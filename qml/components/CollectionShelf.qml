@@ -6,6 +6,7 @@ import "../theme"
 ColumnLayout {
     id: shelf
     property string title: ""
+    property string iconPath: Icons.iconMusic
     property var collections: []
 
     signal collectionOpened(var collection)
@@ -15,11 +16,21 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: 12
 
-    Text {
-        text: shelf.title
-        color: Theme.text
-        font.pixelSize: 15
-        font.weight: Font.DemiBold
+    RowLayout {
+        visible: shelf.title !== ""
+        spacing: 7
+        VectorIcon {
+            width: 15
+            height: 15
+            iconColor: Theme.accent
+            pathData: shelf.iconPath
+        }
+        Text {
+            text: shelf.title
+            color: Theme.text
+            font.pixelSize: 15
+            font.weight: Font.DemiBold
+        }
     }
 
     Flickable {

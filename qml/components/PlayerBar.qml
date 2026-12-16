@@ -34,20 +34,17 @@ Rectangle {
     height: compactMode ? 66 : 74
     color: Theme.sidebar
 
-    // Artwork-tinted ambience behind the left half of the player. The tint is
+    // Blue ambience behind the left half of the player. The tint is
     // decorative and sits under the controls, so contrast stays intact.
     Rectangle {
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: Math.min(340, parent.width * 0.42)
-        opacity: app.hasActiveTrack && (app.currentTrack.bgColor || "") !== "" ? 0.18 : 0.0
+        opacity: app.hasActiveTrack ? 0.20 : 0.0
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop {
-                position: 0.0
-                color: (app.currentTrack.bgColor || "") !== "" ? app.currentTrack.bgColor : Theme.bg
-            }
+            GradientStop { position: 0.0; color: Theme.accent }
             GradientStop { position: 1.0; color: Theme.sidebar }
         }
         Behavior on opacity { NumberAnimation { duration: 400 } }
@@ -140,6 +137,37 @@ Rectangle {
                         onClicked: root.artistClicked(app.currentTrack.artist || "")
                     }
                 }
+
+                // Quality chip sits under the metadata so it stays visible
+                // once the wide layout appears, not only on very wide windows.
+                Rectangle {
+                    visible: app.hasActiveTrack && root.width >= 900
+                    Layout.preferredHeight: 18
+                    Layout.preferredWidth: qualRow.implicitWidth + 14
+                    Layout.alignment: Qt.AlignLeft
+                    radius: 4
+                    color: Theme.accentSoft
+                    border.width: 1
+                    border.color: Theme.accentBorder
+                    RowLayout {
+                        id: qualRow
+                        anchors.centerIn: parent
+                        spacing: 4
+                        VectorIcon {
+                            width: 10
+                            height: 10
+                            iconColor: Theme.accent
+                            pathData: Icons.iconSparkle
+                        }
+                        Text {
+                            id: qualText
+                            text: app.qualityLabel
+                            color: Theme.accentText
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                        }
+                    }
+                }
             }
         }
 
@@ -174,7 +202,8 @@ Rectangle {
                         enabled: !app.stationMode
                         active: app.shuffleMode
                         iconSize: 14
-                        iconPath: "M16 3h5v5 M4 20L21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5"
+                        iconPath: Icons.iconShuffle
+                        accessibleName: "Shuffle"
                         onClicked: app.shuffleMode = !app.shuffleMode
                     }
 
@@ -182,7 +211,8 @@ Rectangle {
                         iconSize: 15
                         filled: true
                         iconColor: Theme.text
-                        iconPath: "M6 5h2v14H6z M9.5 12L20 19V5z"
+                        iconPath: Icons.iconPrev
+                        accessibleName: "Previous track"
                         onClicked: app.previousTrack()
                     }
 
@@ -197,7 +227,8 @@ Rectangle {
                         iconSize: 15
                         filled: true
                         iconColor: Theme.text
-                        iconPath: "M16 5h2v14h-2z M6 5v14l10.5-7z"
+                        iconPath: Icons.iconNext
+                        accessibleName: "Next track"
                         onClicked: app.nextTrack()
                     }
 
@@ -205,7 +236,8 @@ Rectangle {
                         enabled: !app.stationMode
                         active: app.repeatMode
                         iconSize: 14
-                        iconPath: "M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3"
+                        iconPath: Icons.iconRepeat
+                        accessibleName: "Repeat"
                         onClicked: app.repeatMode = !app.repeatMode
                     }
                 }
@@ -253,24 +285,6 @@ Rectangle {
             // Empty filler keeps the controls right-aligned in the cell.
             Item { Layout.fillWidth: true }
 
-            Rectangle {
-                visible: root.width > 940 && app.hasActiveTrack
-                height: 20
-                implicitWidth: qualText.implicitWidth + 12
-                radius: 4
-                color: Theme.surface
-                border.width: 1
-                border.color: Theme.border
-                Text {
-                    id: qualText
-                    anchors.centerIn: parent
-                    text: app.qualityLabel
-                    color: Theme.textMuted
-                    font.pixelSize: 11
-                    font.weight: Font.Medium
-                }
-            }
-
             RatingButtons {
                 item: app.currentTrack
                 kind: "track"
@@ -281,7 +295,8 @@ Rectangle {
             IconButton {
                 active: root.drawerTab === "lyrics"
                 iconSize: 15
-                iconPath: "M4 6h16 M4 12h10 M4 18h14 M19 11v6 M17 17a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"
+                iconPath: Icons.iconLyrics
+                accessibleName: "Show lyrics"
                 onClicked: root.toggleLyrics()
             }
 
@@ -289,20 +304,23 @@ Rectangle {
                 active: root.drawerTab === "listening"
                 iconSize: 15
                 // List + clock: what plays next, what played last.
-                iconPath: "M3 6h9 M3 11h9 M3 16h6 M17 7v5l3 2 M17 21a7 7 0 1 0 0-14 7 7 0 0 0 0 14z"
+                iconPath: Icons.iconListening
+                accessibleName: "Show listening queue"
                 onClicked: root.toggleListening()
             }
 
             IconButton {
                 active: root.enjoyMode
                 iconSize: 15
-                iconPath: "M15 3h6v6 M9 21H3v-6 M21 3l-7 7 M3 21l7-7"
+                iconPath: Icons.iconExpand
+                accessibleName: "Enjoy mode"
                 onClicked: root.toggleEnjoyMode()
             }
 
             IconButton {
                 iconSize: 15
-                iconPath: "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M13 13h6v6h-6z"
+                iconPath: Icons.iconMiniPlayer
+                accessibleName: "Mini player"
                 onClicked: root.toggleMiniPlayer()
             }
 
@@ -314,7 +332,7 @@ Rectangle {
                     width: 14
                     height: 14
                     iconColor: Theme.textMuted
-                    pathData: "M11 5L6 9H2v6h4l5 4V5z M15.5 8.5a5 5 0 0 1 0 7"
+                    pathData: Icons.iconVolumeSimple
                 }
                 SlimSlider {
                     Layout.preferredWidth: 72
@@ -384,7 +402,8 @@ Rectangle {
             implicitHeight: 28
             active: root.drawerTab === "lyrics"
             iconSize: 14
-            iconPath: "M4 6h16 M4 12h10 M4 18h14"
+            iconPath: Icons.iconLyricLines
+            accessibleName: "Show lyrics"
             onClicked: root.toggleLyrics()
         }
 
@@ -393,7 +412,8 @@ Rectangle {
             implicitHeight: 28
             active: root.drawerTab === "listening"
             iconSize: 14
-            iconPath: "M3 6h9 M3 11h9 M3 16h6 M17 7v5l3 2 M17 21a7 7 0 1 0 0-14 7 7 0 0 0 0 14z"
+            iconPath: Icons.iconListening
+            accessibleName: "Show listening queue"
             onClicked: root.toggleListening()
         }
 
@@ -402,7 +422,8 @@ Rectangle {
             implicitHeight: 28
             active: root.enjoyMode
             iconSize: 14
-            iconPath: "M15 3h6v6 M9 21H3v-6 M21 3l-7 7 M3 21l7-7"
+            iconPath: Icons.iconExpand
+            accessibleName: "Enjoy mode"
             onClicked: root.toggleEnjoyMode()
         }
 
@@ -419,7 +440,8 @@ Rectangle {
             iconSize: 14
             filled: true
             iconColor: Theme.text
-            iconPath: "M16 5h2v14h-2z M6 5v14l10.5-7z"
+            iconPath: Icons.iconNext
+            accessibleName: "Next track"
             onClicked: app.nextTrack()
         }
     }

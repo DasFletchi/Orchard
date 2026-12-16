@@ -27,21 +27,30 @@ Flickable {
         width: root.width - 48
         spacing: 24
 
-        ColumnLayout {
+        RowLayout {
             Layout.fillWidth: true
-            spacing: 3
-            Text {
-                Layout.fillWidth: true
-                text: "Discover"
-                color: Theme.text
-                font.pixelSize: 22
-                font.weight: Font.Bold
+            spacing: 12
+            IconBadge {
+                size: 38
+                iconSize: 19
+                iconPath: Icons.iconCompass
             }
-            Text {
+            ColumnLayout {
                 Layout.fillWidth: true
-                text: "Stations and Categories"
-                color: Theme.textMuted
-                font.pixelSize: 13
+                spacing: 3
+                Text {
+                    Layout.fillWidth: true
+                    text: "Discover"
+                    color: Theme.text
+                    font.pixelSize: 22
+                    font.weight: Font.Bold
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Stations and Categories"
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                }
             }
         }
 
@@ -57,44 +66,93 @@ Flickable {
 
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 7
+                VectorIcon {
+                    width: 16
+                    height: 16
+                    iconColor: Theme.accent
+                    pathData: Icons.iconRadio
+                }
                 Text {
+                    Layout.fillWidth: true
                     text: "Stations"
                     color: Theme.text
                     font.pixelSize: 17
                     font.weight: Font.Bold
                 }
-                Item { Layout.fillWidth: true }
-                Text {
+                RowLayout {
                     visible: app.stationsLoading
-                    text: "Loading…"
-                    color: Theme.textMuted
-                    font.pixelSize: 12
+                    spacing: 5
+                    VectorIcon {
+                        width: 12
+                        height: 12
+                        iconColor: Theme.textMuted
+                        pathData: Icons.iconRefresh
+                    }
+                    Text {
+                        text: "Loading…"
+                        color: Theme.textMuted
+                        font.pixelSize: 12
+                    }
                 }
             }
 
-            Text {
+            RowLayout {
                 visible: !app.signedIn
                 Layout.fillWidth: true
-                text: "Stations appear after signing in."
-                color: Theme.textMuted
-                font.pixelSize: 13
+                spacing: 7
+                VectorIcon {
+                    width: 14
+                    height: 14
+                    iconColor: Theme.textDim
+                    pathData: Icons.iconLogin
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Stations appear after signing in."
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                }
             }
 
-            Text {
+            RowLayout {
                 visible: app.signedIn && !app.stationsLoading && !app.stationsError
                          && app.stations.length === 0
                 Layout.fillWidth: true
-                text: "No stations available."
-                color: Theme.textMuted
-                font.pixelSize: 13
+                spacing: 7
+                VectorIcon {
+                    width: 14
+                    height: 14
+                    iconColor: Theme.textDim
+                    pathData: Icons.iconRadio
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "No stations available."
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                }
             }
 
-            Text {
+            RowLayout {
                 visible: app.stationsError
                 Layout.fillWidth: true
-                text: "Failed to load stations."
-                color: Theme.textMuted
-                font.pixelSize: 13
+                spacing: 7
+                VectorIcon {
+                    width: 14
+                    height: 14
+                    iconColor: Theme.warning
+                    pathData: Icons.iconAlert
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Failed to load stations."
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                }
             }
 
             CollectionShelf {
@@ -111,18 +169,34 @@ Flickable {
 
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 7
+                VectorIcon {
+                    width: 16
+                    height: 16
+                    iconColor: Theme.accent
+                    pathData: Icons.iconGrid
+                }
                 Text {
+                    Layout.fillWidth: true
                     text: "Categories"
                     color: Theme.text
                     font.pixelSize: 17
                     font.weight: Font.Bold
                 }
-                Item { Layout.fillWidth: true }
-                Text {
+                RowLayout {
                     visible: app.categoriesLoading && app.categories.length > 0
-                    text: "Updating…"
-                    color: Theme.textMuted
-                    font.pixelSize: 12
+                    spacing: 5
+                    VectorIcon {
+                        width: 12
+                        height: 12
+                        iconColor: Theme.textMuted
+                        pathData: Icons.iconRefresh
+                    }
+                    Text {
+                        text: "Updating…"
+                        color: Theme.textMuted
+                        font.pixelSize: 12
+                    }
                 }
             }
 
@@ -161,28 +235,50 @@ Flickable {
                 }
             }
 
-            Text {
+            RowLayout {
                 visible: app.categoriesError && app.categories.length === 0
                 Layout.fillWidth: true
-                text: "Failed to load categories."
-                color: Theme.textMuted
-                font.pixelSize: 13
+                spacing: 7
+                VectorIcon {
+                    width: 14
+                    height: 14
+                    iconColor: Theme.warning
+                    pathData: Icons.iconAlert
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Failed to load categories."
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                }
             }
 
-            Text {
+            RowLayout {
                 visible: !app.categoriesLoading && !app.categoriesError
                          && app.categories.length === 0
                 Layout.fillWidth: true
-                text: "No categories available."
-                color: Theme.textMuted
-                font.pixelSize: 13
+                spacing: 7
+                VectorIcon {
+                    width: 14
+                    height: 14
+                    iconColor: Theme.textDim
+                    pathData: Icons.iconGrid
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "No categories available."
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                }
             }
         }
 
         Rectangle {
             id: discoverRetry
             visible: app.stationsError || app.categoriesError
-            implicitWidth: discoverRetryText.implicitWidth + 28
+            implicitWidth: discoverRetryRow.implicitWidth + 28
             height: 32
             radius: Theme.radiusSm
             color: discoverRetryHover.hovered ? Theme.surfaceHover : Theme.surface
@@ -190,13 +286,23 @@ Flickable {
             border.color: Theme.border
             activeFocusOnTab: true
 
-            Text {
-                id: discoverRetryText
+            RowLayout {
+                id: discoverRetryRow
                 anchors.centerIn: parent
-                text: "Retry"
-                color: Theme.text
-                font.pixelSize: 13
-                font.weight: Font.Medium
+                spacing: 6
+                VectorIcon {
+                    width: 13
+                    height: 13
+                    iconColor: Theme.accentText
+                    pathData: Icons.iconRefresh
+                }
+                Text {
+                    id: discoverRetryText
+                    text: "Retry"
+                    color: Theme.text
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                }
             }
             HoverHandler { id: discoverRetryHover }
             MouseArea {

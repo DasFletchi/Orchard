@@ -12,18 +12,15 @@ Item {
     readonly property bool narrow: width < 540
     readonly property bool loading: collection.loading === true && collection.error !== true
 
-    // Ambient tint from the album's dominant cover color, behind the header.
+    // Blue ambient glow behind the album header.
     Rectangle {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         height: Math.min(320, parent.height * 0.55)
-        opacity: (collection.bgColor || "") !== "" ? 0.16 : 0.0
+        opacity: (root.collection.title || "") !== "" ? 0.20 : 0.0
         gradient: Gradient {
-            GradientStop {
-                position: 0.0
-                color: (collection.bgColor || "") !== "" ? collection.bgColor : Theme.bg
-            }
+            GradientStop { position: 0.0; color: Theme.accent }
             GradientStop { position: 1.0; color: Theme.bg }
         }
     }
@@ -99,14 +96,25 @@ Item {
                         }
                     }
 
-                    // Genre and year belong under the title, not as an eyebrow.
-                    Text {
+                    // Type, genre and year belong under the title, not as an eyebrow.
+                    RowLayout {
                         Layout.fillWidth: true
-                        visible: [root.collection.genre, root.collection.releaseYear].filter(Boolean).length > 0
-                        text: [root.collection.genre, root.collection.releaseYear].filter(Boolean).join(", ")
-                        color: Theme.textMuted
-                        font.pixelSize: 13
-                        elide: Text.ElideRight
+                        spacing: 6
+                        VectorIcon {
+                            width: 13
+                            height: 13
+                            iconColor: Theme.accentText
+                            pathData: root.collection.isPlaylist ? Icons.iconPlaylist : Icons.iconDisc
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: [root.collection.isPlaylist ? "Playlist" : "Album",
+                                   root.collection.genre, root.collection.releaseYear]
+                                  .filter(Boolean).join(" · ")
+                            color: Theme.textMuted
+                            font.pixelSize: 13
+                            elide: Text.ElideRight
+                        }
                     }
 
                     RowLayout {
@@ -128,7 +136,7 @@ Item {
                                     height: 12
                                     filled: true
                                     iconColor: Theme.text
-                                    pathData: "M6 4l14 8-14 8z"
+                                    pathData: Icons.iconPlay
                                 }
                                 Text {
                                     id: playLbl
@@ -178,20 +186,30 @@ Item {
 
                         Rectangle {
                             id: shuffleBtn
-                            implicitWidth: shufLbl.implicitWidth + 24
+                            implicitWidth: shufRow.implicitWidth + 28
                             height: 32
                             radius: Theme.radiusSm
                             color: sHov.hovered ? Theme.surfaceHover : Theme.surface
                             border.width: 1
                             border.color: Theme.border
                             activeFocusOnTab: true
-                            Text {
-                                id: shufLbl
+                            RowLayout {
+                                id: shufRow
                                 anchors.centerIn: parent
-                                text: "Shuffle"
-                                color: Theme.text
-                                font.pixelSize: 13
-                                font.weight: Font.Medium
+                                spacing: 6
+                                VectorIcon {
+                                    width: 13
+                                    height: 13
+                                    iconColor: Theme.accentText
+                                    pathData: Icons.iconShuffle
+                                }
+                                Text {
+                                    id: shufLbl
+                                    text: "Shuffle"
+                                    color: Theme.text
+                                    font.pixelSize: 13
+                                    font.weight: Font.Medium
+                                }
                             }
                             HoverHandler { id: sHov }
                             MouseArea {
@@ -244,10 +262,19 @@ Item {
         spacing: 16
         visible: root.loading
 
-        Text {
-            text: "Loading album…"
-            color: Theme.textMuted
-            font.pixelSize: 13
+        RowLayout {
+            spacing: 6
+            VectorIcon {
+                width: 13
+                height: 13
+                iconColor: Theme.textMuted
+                pathData: Icons.iconRefresh
+            }
+            Text {
+                text: "Loading album…"
+                color: Theme.textMuted
+                font.pixelSize: 13
+            }
         }
 
         RowLayout {
@@ -291,6 +318,14 @@ Item {
         spacing: 10
         visible: root.collection.error === true
 
+        IconBadge {
+            Layout.alignment: Qt.AlignHCenter
+            size: 40
+            iconSize: 20
+            iconPath: Icons.iconAlert
+            iconColor: Theme.warning
+        }
+
         Text {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
@@ -303,7 +338,7 @@ Item {
         Rectangle {
             id: retryBtn
             Layout.alignment: Qt.AlignHCenter
-            implicitWidth: retryTxt.implicitWidth + 28
+            implicitWidth: retryRow.implicitWidth + 28
             height: 32
             radius: Theme.radiusSm
             color: retryHover.hovered ? Theme.surfaceHover : Theme.surface
@@ -311,13 +346,23 @@ Item {
             border.color: Theme.border
             activeFocusOnTab: true
 
-            Text {
-                id: retryTxt
+            RowLayout {
+                id: retryRow
                 anchors.centerIn: parent
-                text: "Retry"
-                color: Theme.text
-                font.pixelSize: 13
-                font.weight: Font.Medium
+                spacing: 6
+                VectorIcon {
+                    width: 13
+                    height: 13
+                    iconColor: Theme.accentText
+                    pathData: Icons.iconRefresh
+                }
+                Text {
+                    id: retryTxt
+                    text: "Retry"
+                    color: Theme.text
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                }
             }
             HoverHandler { id: retryHover }
             MouseArea {

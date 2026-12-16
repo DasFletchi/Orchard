@@ -11,6 +11,7 @@
         <file>assets/vinyl-record.png</file>
         <file>theme/qmldir</file>
         <file>theme/Theme.qml</file>
+        <file>theme/Icons.qml</file>
         <file>components/AlbumCard.qml</file>
         <file>components/AppScrollBar.qml</file>
         <file>components/ArtistAvatar.qml</file>
@@ -19,6 +20,7 @@
         <file>components/CoverArt.qml</file>
         <file>components/FocusRing.qml</file>
         <file>components/HoverWarm.qml</file>
+        <file>components/IconBadge.qml</file>
         <file>components/IconButton.qml</file>
         <file>components/ListeningPanel.qml</file>
         <file>components/LyricsPanel.qml</file>
