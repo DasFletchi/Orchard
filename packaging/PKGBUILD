@@ -1,5 +1,5 @@
 pkgname=orchard-git
-pkgver=0.3.1
+pkgver=0.3.2
 pkgrel=1
 pkgdesc="Fast native Qt 6 / QML Apple Music client for Arch Linux and KDE Plasma"
 arch=('x86_64')

@@ -781,7 +781,8 @@ void AppController::loadLibrary(bool force) {
     const bool songsInBatch = libraryPendingKeys_.contains(QStringLiteral("songs"));
     if (libraryLoading_) {
       libraryLoading_ = false;
-      libraryPendingKeys_.clear();
+      // Keep the pending keys: a slow multi-page library fetch that arrives
+      // after this deadline must still be able to clear the error state.
       libraryError_ = true;
     }
     if (songsLoading_ && songsInBatch) {

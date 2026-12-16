@@ -38,6 +38,12 @@ g++ -std=c++20 -O2 -Wall -Wextra -fPIC -I/usr/include/qt6 -I/usr/include/qt6/QtC
   src/core/AppleMusicClient.cpp tests/test_stations.cpp -lQt6Core -lcurl -lsqlite3 \
   -o build/test_stations
 
+g++ -std=c++20 -O2 -Wall -Wextra -fPIC -I/usr/include/qt6 -I/usr/include/qt6/QtCore -Isrc -Isrc/core \
+  build/moc_test_AppleMusicClient.cpp build/moc_test_TokenStore.cpp \
+  src/core/TokenStore.cpp src/core/LocalCache.cpp src/core/LyricsParser.cpp \
+  src/core/AppleMusicClient.cpp tests/test_pagination.cpp -lQt6Core -lcurl -lsqlite3 \
+  -o build/test_pagination
+
 g++ -std=c++20 -O2 -Wall -Wextra -fPIC -I/usr/include/qt6 -I/usr/include/qt6/QtCore \
   -Isrc -Isrc/audio src/audio/WidevineLicense.cpp src/audio/HlsPlaylist.cpp \
   tests/test_widevine_license.cpp -lQt6Core -o build/test_widevine_license
@@ -52,6 +58,7 @@ g++ -std=c++20 -O2 -Wall -Wextra -fPIC -I/usr/include/qt6 -I/usr/include/qt6/QtC
 ./build/test_token_api
 ./build/test_lyrics_cache
 ./build/test_stations
+./build/test_pagination
 ./build/test_widevine_license
 ./build/test_discord
 

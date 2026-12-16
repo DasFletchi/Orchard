@@ -8,6 +8,7 @@
 #include <QMetaObject>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QSet>
 #include <QUrl>
 
 #include <memory>
@@ -73,6 +74,88 @@ QString accountCacheScope(const TokenStore* tokens) {
   const QByteArray digest =
       QCryptographicHash::hash(token.toUtf8(), QCryptographicHash::Sha1).toHex().left(12);
   return QStringLiteral("u") + QString::fromLatin1(digest);
+}
+
+/// Apple's `next` links are relative paths, but tolerate a full amp-api URL
+/// too. Any other host is rejected so the bearer token never leaves Apple.
+QString nextPagePath(const QString& next, const QString& currentPath) {
+  const QString raw = next.trimmed();
+  if (raw.isEmpty()) return {};
+  if (raw.startsWith(QLatin1Char('/'))) return raw;
+
+  const QUrl url(raw);
+  if (url.isValid() && url.scheme().startsWith(QStringLiteral("http"), Qt::CaseInsensitive)) {
+    if (url.host().compare(QStringLiteral("amp-api.music.apple.com"), Qt::CaseInsensitive) != 0) {
+      return {};
+    }
+    QString path = url.path();
+    const QString query = url.query(QUrl::FullyEncoded);
+    if (!query.isEmpty()) path += QLatin1Char('?') + query;
+    return path;
+  }
+  if (raw.startsWith(QLatin1Char('?'))) {
+    const qsizetype queryStart = currentPath.indexOf(QLatin1Char('?'));
+    return (queryStart >= 0 ? currentPath.left(queryStart) : currentPath) + raw;
+  }
+  if (raw.startsWith(QStringLiteral("v1/"))) return QLatin1Char('/') + raw;
+  return {};
+}
+
+using PageCallback = std::function<void(const QByteArray&, long)>;
+using PageRequest = std::function<void(const QString&, PageCallback)>;
+using PagedCallback = std::function<void(const QJsonArray&, long)>;
+
+struct PagedFetchState {
+  PageRequest request;
+  PagedCallback done;
+  QJsonArray data;
+  QSet<QString> ids;
+  QSet<QString> requestedPaths;
+};
+
+void addPagedItems(const std::shared_ptr<PagedFetchState>& state, const QJsonArray& items) {
+  for (const QJsonValue& value : items) {
+    const QJsonObject obj = value.toObject();
+    const QString id = obj.value(QStringLiteral("id")).toString();
+    if (!id.isEmpty()) {
+      if (state->ids.contains(id)) continue;
+      state->ids.insert(id);
+    }
+    state->data.append(obj);
+  }
+}
+
+void fetchPagedPage(const std::shared_ptr<PagedFetchState>& state, const QString& pagePath) {
+  if (pagePath.isEmpty() || state->requestedPaths.contains(pagePath)) return;
+  state->requestedPaths.insert(pagePath);
+  state->request(pagePath, [state, pagePath](const QByteArray& body, long status) {
+    if (status < 200 || status >= 300) {
+      state->done({}, status);
+      return;
+    }
+    const QJsonObject root = QJsonDocument::fromJson(body).object();
+    addPagedItems(state, root.value(QStringLiteral("data")).toArray());
+    const QString rawNext = root.value(QStringLiteral("next")).toString().trimmed();
+    if (!rawNext.isEmpty()) {
+      const QString next = nextPagePath(rawNext, pagePath);
+      // Never store a truncated list as complete when Apple sends a link we
+      // cannot follow or one that repeats and would loop forever.
+      if (next.isEmpty() || state->requestedPaths.contains(next)) {
+        state->done({}, 502);
+        return;
+      }
+      fetchPagedPage(state, next);
+      return;
+    }
+    state->done(state->data, 200);
+  });
+}
+
+QJsonObject tracksRelationship(const QJsonObject& collectionObj) {
+  return collectionObj.value(QStringLiteral("relationships"))
+      .toObject()
+      .value(QStringLiteral("tracks"))
+      .toObject();
 }
 
 TrackItem parseTrack(const QJsonObject& obj) {
@@ -259,6 +342,47 @@ void AppleMusicClient::asyncGet(const QString& path,
                                 JsonCallback cb,
                                 qint64 maxAgeSeconds) {
   asyncRequest("GET", path, cacheKey, {}, std::move(cb), maxAgeSeconds);
+}
+
+void AppleMusicClient::asyncGetAllPages(const QString& path,
+                                        const QString& cacheKey,
+                                        JsonCallback cb,
+                                        qint64 maxAgeSeconds) {
+  if (!cacheKey.isEmpty() && cache_) {
+    qint64 cacheAge = -1;
+    if (const auto cached = cache_->get(cacheKey, -1, &cacheAge)) {
+      // Old cache entries hold only page one and still carry a `next` link.
+      // Paint them immediately, but do not treat them as a complete library.
+      const QJsonValue next =
+          QJsonDocument::fromJson(cached->toUtf8()).object().value(QStringLiteral("next"));
+      const bool truncated = next.isString() && !next.toString().trimmed().isEmpty();
+      cb(cached->toUtf8(), 200);
+      if (!truncated && maxAgeSeconds > 0 && cacheAge >= 0 && cacheAge <= maxAgeSeconds) {
+        return;
+      }
+    }
+  }
+
+  if (tokens_->developerToken().isEmpty()) return;
+
+  auto state = std::make_shared<PagedFetchState>();
+  state->request = [this](const QString& pagePath, PageCallback pageCb) {
+    asyncGet(pagePath, {}, std::move(pageCb), 0);
+  };
+  state->done = [this, cb = std::move(cb), cacheKey](const QJsonArray& data, long status) {
+    if (status < 200 || status >= 300) {
+      cb(QByteArray(), status);
+      return;
+    }
+    QJsonObject merged;
+    merged[QStringLiteral("data")] = data;
+    const QByteArray mergedBody = QJsonDocument(merged).toJson(QJsonDocument::Compact);
+    if (!cacheKey.isEmpty() && cache_) {
+      cache_->put(cacheKey, QString::fromUtf8(mergedBody));
+    }
+    cb(mergedBody, 200);
+  };
+  fetchPagedPage(state, path);
 }
 
 void AppleMusicClient::asyncPost(const QString& path, const QByteArray& body, JsonCallback cb) {
@@ -653,59 +777,65 @@ void AppleMusicClient::fetchLibraryRecentlyAdded(bool force) {
 
 void AppleMusicClient::fetchLibraryAlbums(bool force) {
   if (!tokens_->isSignedIn()) return;
-  asyncGet(QStringLiteral("/v1/me/library/albums?limit=100"),
-           QStringLiteral("lib:albums:") + accountCacheScope(tokens_),
-           [this](const QByteArray& body, long status) {
-             if (status < 200 || status >= 300) {
-               emit libraryRequestFailed(QStringLiteral("albums"));
-               return;
-             }
-             QVector<CollectionItem> albums;
-             for (const auto& v :
-                  QJsonDocument::fromJson(body).object().value(QStringLiteral("data")).toArray()) {
-               albums.push_back(parseCollection(v.toObject()));
-             }
-             emit libraryAlbumsLoaded(albums);
-           },
-           force ? 0 : kLibraryFreshSeconds);
+  asyncGetAllPages(QStringLiteral("/v1/me/library/albums?limit=100"),
+                   QStringLiteral("lib:albums:") + accountCacheScope(tokens_),
+                   [this](const QByteArray& body, long status) {
+                     if (status < 200 || status >= 300) {
+                       emit libraryRequestFailed(QStringLiteral("albums"));
+                       return;
+                     }
+                     QVector<CollectionItem> albums;
+                     for (const auto& v : QJsonDocument::fromJson(body)
+                                              .object()
+                                              .value(QStringLiteral("data"))
+                                              .toArray()) {
+                       albums.push_back(parseCollection(v.toObject()));
+                     }
+                     emit libraryAlbumsLoaded(albums);
+                   },
+                   force ? 0 : kLibraryFreshSeconds);
 }
 
 void AppleMusicClient::fetchLibrarySongs(bool force) {
   if (!tokens_->isSignedIn()) return;
-  asyncGet(QStringLiteral("/v1/me/library/songs?limit=100"),
-           QStringLiteral("lib:songs:") + accountCacheScope(tokens_),
-           [this](const QByteArray& body, long status) {
-             if (status < 200 || status >= 300) {
-               emit libraryRequestFailed(QStringLiteral("songs"));
-               return;
-             }
-             QVector<TrackItem> songs;
-             for (const auto& v :
-                  QJsonDocument::fromJson(body).object().value(QStringLiteral("data")).toArray()) {
-               songs.push_back(parseTrack(v.toObject()));
-             }
-             emit librarySongsLoaded(songs);
-           },
-           force ? 0 : kLibraryFreshSeconds);
+  asyncGetAllPages(QStringLiteral("/v1/me/library/songs?limit=100"),
+                   QStringLiteral("lib:songs:") + accountCacheScope(tokens_),
+                   [this](const QByteArray& body, long status) {
+                     if (status < 200 || status >= 300) {
+                       emit libraryRequestFailed(QStringLiteral("songs"));
+                       return;
+                     }
+                     QVector<TrackItem> songs;
+                     for (const auto& v : QJsonDocument::fromJson(body)
+                                              .object()
+                                              .value(QStringLiteral("data"))
+                                              .toArray()) {
+                       songs.push_back(parseTrack(v.toObject()));
+                     }
+                     emit librarySongsLoaded(songs);
+                   },
+                   force ? 0 : kLibraryFreshSeconds);
 }
 
 void AppleMusicClient::fetchLibraryPlaylists(bool force) {
   if (!tokens_->isSignedIn()) return;
-  asyncGet(QStringLiteral("/v1/me/library/playlists?limit=100"),
-           QStringLiteral("lib:playlists:") + accountCacheScope(tokens_),
-           [this](const QByteArray& body, long status) {
-             if (status < 200 || status >= 300) {
-               emit libraryRequestFailed(QStringLiteral("playlists"));
-               return;
-             }
-             QVector<CollectionItem> playlists;
-             for (const auto& v :
-                  QJsonDocument::fromJson(body).object().value(QStringLiteral("data")).toArray()) {
-               playlists.push_back(parseCollection(v.toObject()));
-             }
-             emit libraryPlaylistsLoaded(playlists);
-           },
-           force ? 0 : kLibraryFreshSeconds);
+  asyncGetAllPages(QStringLiteral("/v1/me/library/playlists?limit=100"),
+                   QStringLiteral("lib:playlists:") + accountCacheScope(tokens_),
+                   [this](const QByteArray& body, long status) {
+                     if (status < 200 || status >= 300) {
+                       emit libraryRequestFailed(QStringLiteral("playlists"));
+                       return;
+                     }
+                     QVector<CollectionItem> playlists;
+                     for (const auto& v : QJsonDocument::fromJson(body)
+                                              .object()
+                                              .value(QStringLiteral("data"))
+                                              .toArray()) {
+                       playlists.push_back(parseCollection(v.toObject()));
+                     }
+                     emit libraryPlaylistsLoaded(playlists);
+                   },
+                   force ? 0 : kLibraryFreshSeconds);
 }
 
 void AppleMusicClient::fetchCollectionDetail(const QString& id, bool isPlaylist, bool isLibrary) {
@@ -714,23 +844,95 @@ void AppleMusicClient::fetchCollectionDetail(const QString& id, bool isPlaylist,
   const QString path = isLibrary
                            ? QStringLiteral("/v1/me/library/%1/%2?include=tracks").arg(kind, id)
                            : QStringLiteral("/v1/catalog/%1/%2/%3").arg(sf, kind, id);
+  const qint64 maxAgeSeconds = isPlaylist ? kLibraryCollectionFreshSeconds
+                                          : (isLibrary ? kLibraryCollectionFreshSeconds
+                                                       : kCollectionFreshSeconds);
 
   const QString cacheKey = isLibrary
                                ? QStringLiteral("col:") + accountCacheScope(tokens_) +
                                      QLatin1Char(':') + id
                                : QStringLiteral("col:") + id;
-  asyncGet(path, cacheKey, [this, id](const QByteArray& body, long status) {
+  if (cache_ && !cacheKey.isEmpty()) {
+    qint64 cacheAge = -1;
+    if (const auto cached = cache_->get(cacheKey, -1, &cacheAge)) {
+      const QJsonArray cachedData =
+          QJsonDocument::fromJson(cached->toUtf8()).object().value(QStringLiteral("data")).toArray();
+      if (!cachedData.isEmpty()) {
+        const QJsonObject cachedObj = cachedData.at(0).toObject();
+        const bool truncated = !tracksRelationship(cachedObj)
+                                    .value(QStringLiteral("next"))
+                                    .toString()
+                                    .trimmed()
+                                    .isEmpty();
+        emit collectionDetailLoaded(parseCollection(cachedObj, 640));
+        if (!truncated && maxAgeSeconds > 0 && cacheAge >= 0 && cacheAge <= maxAgeSeconds) {
+          return;
+        }
+      }
+    }
+  }
+  if (tokens_->developerToken().isEmpty()) return;
+
+  asyncGet(path, {}, [this, id, path, cacheKey](const QByteArray& body, long status) {
     if (status < 200 || status >= 300) {
       emit collectionDetailFailed(id);
       return;
     }
-    const QJsonArray data =
-        QJsonDocument::fromJson(body).object().value(QStringLiteral("data")).toArray();
-    if (!data.isEmpty()) {
-      emit collectionDetailLoaded(parseCollection(data.at(0).toObject(), 640));
+    const QJsonObject root = QJsonDocument::fromJson(body).object();
+    const QJsonArray data = root.value(QStringLiteral("data")).toArray();
+    if (data.isEmpty()) {
+      emit collectionDetailFailed(id);
+      return;
     }
-  }, isPlaylist ? kLibraryCollectionFreshSeconds
-                : (isLibrary ? kLibraryCollectionFreshSeconds : kCollectionFreshSeconds));
+    const QJsonObject collectionObj = data.at(0).toObject();
+    const QJsonObject tracks = tracksRelationship(collectionObj);
+    const QString rawNext = tracks.value(QStringLiteral("next")).toString().trimmed();
+    if (rawNext.isEmpty()) {
+      if (cache_ && !cacheKey.isEmpty()) cache_->put(cacheKey, QString::fromUtf8(body));
+      emit collectionDetailLoaded(parseCollection(collectionObj, 640));
+      return;
+    }
+    const QString next = nextPagePath(rawNext, path);
+    if (next.isEmpty()) {
+      emit collectionDetailFailed(id);
+      return;
+    }
+
+    // Apple stops a playlist/album track relationship at 100 entries and puts
+    // the rest behind `relationships.tracks.next`. Follow those pages too.
+    auto state = std::make_shared<PagedFetchState>();
+    addPagedItems(state, tracks.value(QStringLiteral("data")).toArray());
+    state->request = [this](const QString& pagePath, PageCallback pageCb) {
+      asyncGet(pagePath, {}, std::move(pageCb), 0);
+    };
+    state->done = [this, id, cacheKey, root](const QJsonArray& allTracks, long trackStatus) {
+      if (trackStatus < 200 || trackStatus >= 300) {
+        emit collectionDetailFailed(id);
+        return;
+      }
+      QJsonObject merged = root;
+      QJsonArray mergedData = merged.value(QStringLiteral("data")).toArray();
+      if (mergedData.isEmpty()) {
+        emit collectionDetailFailed(id);
+        return;
+      }
+      QJsonObject collectionObj = mergedData.at(0).toObject();
+      QJsonObject rels = collectionObj.value(QStringLiteral("relationships")).toObject();
+      QJsonObject tracks = tracksRelationship(collectionObj);
+      tracks[QStringLiteral("data")] = allTracks;
+      tracks.remove(QStringLiteral("next"));
+      rels[QStringLiteral("tracks")] = tracks;
+      collectionObj[QStringLiteral("relationships")] = rels;
+      mergedData[0] = collectionObj;
+      merged[QStringLiteral("data")] = mergedData;
+      if (cache_ && !cacheKey.isEmpty()) {
+        cache_->put(cacheKey,
+                    QString::fromUtf8(QJsonDocument(merged).toJson(QJsonDocument::Compact)));
+      }
+      emit collectionDetailLoaded(parseCollection(collectionObj, 640));
+    };
+    fetchPagedPage(state, next);
+  }, 0);
 }
 
 void AppleMusicClient::searchCatalog(const QString& term) {

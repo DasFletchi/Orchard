@@ -193,6 +193,12 @@ class AppleMusicClient final : public QObject {
                 const QString& cacheKey,
                 JsonCallback cb,
                 qint64 maxAgeSeconds = 0);
+  /// Follows every `next` page and caches one merged `{ "data": [...] }`
+  /// body, so Apple's 100-item page cap never truncates a library list.
+  void asyncGetAllPages(const QString& path,
+                        const QString& cacheKey,
+                        JsonCallback cb,
+                        qint64 maxAgeSeconds = 0);
   void asyncPost(const QString& path, const QByteArray& body, JsonCallback cb);
   void asyncRequest(const char* method,
                     const QString& path,
