@@ -1,7 +1,7 @@
 pragma Singleton
 import QtQuick
 
-/// Single registry for the functional 24x24 SVG glyphs still used by controls.
+/// Single registry for the 24x24 SVG glyphs used by controls and category art.
 QtObject {
     readonly property string iconRefresh: "M21 12a9 9 0 1 1-2.64-6.36 M21 3v6h-6"
     readonly property string iconClose: "M18 6L6 18 M6 6l12 12"
@@ -18,6 +18,12 @@ QtObject {
     readonly property string iconHeart: "M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"
     readonly property string iconThumbDown: "M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9A2 2 0 0 0 4.3 15H10z M17 2h2.7A2.3 2.3 0 0 1 22 4.3v7A2.3 2.3 0 0 1 19.7 13H17"
     readonly property string iconDiscover: "M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"
+    readonly property string iconCompass: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3z"
+    readonly property string iconRadio: "M4.93 19.07a10 10 0 0 1 0-14.14 M7.76 16.24a6 6 0 0 1 0-8.48 M19.07 4.93a10 10 0 0 1 0 14.14 M16.24 7.76a6 6 0 0 1 0 8.48 M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"
+    readonly property string iconMic: "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z M19 10v2a7 7 0 0 1-14 0v-2 M12 19v3 M8 22h8"
+    readonly property string iconDisc: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"
+    readonly property string iconTrending: "M23 6l-9.5 9.5-5-5L1 18 M17 6h6v6"
+    readonly property string iconSparkle: "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"
     readonly property string iconUserPlus: "M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M19 8v6 M22 11h-6"
     readonly property string iconVolumeSimple: "M11 5L6 9H2v6h4l5 4V5z M15.5 8.5a5 5 0 0 1 0 7"
     readonly property string iconLyricLines: "M4 6h16 M4 12h10 M4 18h14"

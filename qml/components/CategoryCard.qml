@@ -28,11 +28,37 @@ Rectangle {
         { top: "#2A3A12", bottom: "#121A08" },
         { top: "#4A2020", bottom: "#1B0B0B" }
     ]
+    readonly property var cardIcons: [
+        Icons.iconSparkle,
+        Icons.iconHeart,
+        Icons.iconMic,
+        Icons.iconSongs,
+        Icons.iconDisc,
+        Icons.iconRadio,
+        Icons.iconTrending,
+        Icons.iconCompass
+    ]
     readonly property var cardPalette: palettes[Math.abs(colorIndex) % palettes.length]
+    readonly property string cardIcon: cardIcons[Math.abs(colorIndex) % cardIcons.length]
 
     gradient: Gradient {
         GradientStop { position: 0.0; color: root.cardPalette.top }
         GradientStop { position: 1.0; color: root.cardPalette.bottom }
+    }
+
+    // Oversized translucent glyph on the right gives each tile its category
+    // identity without the small left-hand icon badge.
+    VectorIcon {
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: -8
+        anchors.bottomMargin: -20
+        width: 86
+        height: 86
+        iconColor: Theme.text
+        opacity: cardHover.hovered ? 0.22 : 0.14
+        pathData: root.cardIcon
+        Behavior on opacity { NumberAnimation { duration: 120 } }
     }
 
     ColumnLayout {
