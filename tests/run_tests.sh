@@ -12,11 +12,15 @@ GST_LIBS="$(pkg-config --libs gstreamer-1.0 gstreamer-app-1.0 libcurl)"
 g++ -std=c++20 -O2 -Wall -Wextra -Ithird_party/cdm -Isrc/audio \
   src/audio/WidevineCdmHost.cpp tests/test_cdm.cpp -ldl -pthread -o build/test_cdm
 
+g++ -std=c++20 -O2 -Wall -Wextra -Isrc/audio \
+  src/audio/PeakLimiter.cpp tests/test_audio_dsp.cpp -o build/test_audio_dsp
+
 "$MOC" src/audio/AudioPlayer.h -o build/moc_test_AudioPlayer.cpp
 g++ -std=c++20 -O2 -Wall -Wextra -fPIC -I/usr/include/qt6 -I/usr/include/qt6/QtCore \
   $GST_CFLAGS -Ithird_party/cdm -Isrc -Isrc/audio -Isrc/core \
   build/moc_test_AudioPlayer.cpp src/core/HttpClient.cpp src/audio/WidevineCdmHost.cpp \
-  src/audio/Mp4Decryptor.cpp src/audio/HlsPlaylist.cpp src/audio/WidevineLicense.cpp \
+  src/audio/Mp4Decryptor.cpp src/audio/HlsPlaylist.cpp src/audio/PeakLimiter.cpp \
+  src/audio/PeakLimiterElement.cpp src/audio/WidevineLicense.cpp \
   src/audio/AudioPlayer.cpp tests/test_audio_pipeline.cpp -lQt6Core $GST_LIBS -ldl -pthread \
   -o build/test_audio_pipeline
 
@@ -54,6 +58,7 @@ g++ -std=c++20 -O2 -Wall -Wextra -fPIC -I/usr/include/qt6 -I/usr/include/qt6/QtC
   -lQt6Core -pthread -o build/test_discord
 
 ./build/test_cdm
+./build/test_audio_dsp
 ./build/test_audio_pipeline
 ./build/test_token_api
 ./build/test_lyrics_cache

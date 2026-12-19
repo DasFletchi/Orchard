@@ -1,5 +1,8 @@
 #include <QCoreApplication>
 #include <QTimer>
+#include <gst/app/gstappsrc.h>
+#include <gst/gst.h>
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
@@ -10,7 +13,40 @@
 #include "../src/audio/AudioPlayer.h"
 #include "../src/audio/HlsPlaylist.h"
 #include "../src/audio/Mp4Decryptor.h"
+#include "../src/audio/PeakLimiter.h"
+#include "../src/audio/PeakLimiterElement.h"
+#include "../src/audio/SoundFx.h"
 #include "../src/audio/WidevineCdmHost.h"
+
+namespace {
+
+struct LimiterCapture {
+  float peak = 0.0f;
+  gsize samplesSeen = 0;
+  bool finite = true;
+  bool sawNonZero = false;
+};
+
+GstPadProbeReturn captureLimiterOutput(GstPad*, GstPadProbeInfo* info, gpointer user) {
+  auto* capture = static_cast<LimiterCapture*>(user);
+  GstBuffer* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+  if (!capture || !buffer) return GST_PAD_PROBE_OK;
+  GstMapInfo map;
+  if (gst_buffer_map(buffer, &map, GST_MAP_READ)) {
+    const auto* samples = reinterpret_cast<const float*>(map.data);
+    const gsize count = map.size / sizeof(float);
+    capture->samplesSeen += count;
+    for (gsize i = 0; i < count; ++i) {
+      if (!std::isfinite(samples[i])) capture->finite = false;
+      capture->peak = std::max(capture->peak, std::fabs(samples[i]));
+      if (samples[i] != 0.0f) capture->sawNonZero = true;
+    }
+    gst_buffer_unmap(buffer, &map);
+  }
+  return GST_PAD_PROBE_OK;
+}
+
+}  // namespace
 
 int main(int argc, char* argv[]) {
   QCoreApplication app(argc, argv);
@@ -196,6 +232,98 @@ widevine.m3u8
   assert(player.punchEnabled());
   player.setPunchEnabled(false);
   assert(!player.punchEnabled());
+
+  // 4. The full Sound-FX chain keeps a +6 dBFS hot master below the ceiling.
+  {
+    GstElement* pipeline = gst_pipeline_new("limiter-test");
+    GstElement* appsrc = gst_element_factory_make("appsrc", "src");
+    GstElement* capsFilter = gst_element_factory_make("capsfilter", "caps");
+    GstElement* eq = gst_element_factory_make("equalizer-10bands", "eq");
+    GstElement* volume = gst_element_factory_make("volume", "vol");
+    GstElement* punch = gst_element_factory_make("audiodynamic", "punch");
+    GstElement* limiter = orchard::createPeakLimiterElement();
+    GstElement* sink = gst_element_factory_make("fakesink", "sink");
+    assert(pipeline && appsrc && capsFilter && eq && volume && punch && limiter && sink);
+
+    GstCaps* caps = gst_caps_new_simple(
+        "audio/x-raw", "format", G_TYPE_STRING, "F32LE", "layout", G_TYPE_STRING,
+        "interleaved", "rate", G_TYPE_INT, 48000, "channels", G_TYPE_INT, 2, nullptr);
+    g_object_set(capsFilter, "caps", caps, nullptr);
+    g_object_set(appsrc, "caps", caps, "format", GST_FORMAT_TIME, nullptr);
+    gst_caps_unref(caps);
+    const char* bandNames[] = {"band0", "band1", "band2", "band3", "band4",
+                               "band5", "band6", "band7", "band8", "band9"};
+    for (int band = 0; band < 10; ++band) {
+      g_object_set(eq, bandNames[band], orchard::bassBandGainDb(band, 1.0), nullptr);
+    }
+    g_object_set(volume, "volume", orchard::soundFxVolume(1.0, 1.0, true), nullptr);
+    g_object_set(punch, "mode", 0, "characteristics", 1,
+                 "threshold", orchard::kPunchThreshold, "ratio", orchard::kPunchRatio, nullptr);
+    g_object_set(sink, "sync", FALSE, nullptr);
+
+    gst_bin_add_many(GST_BIN(pipeline), appsrc, capsFilter, eq, volume, punch, limiter, sink,
+                     nullptr);
+    assert(gst_element_link_many(appsrc, capsFilter, eq, volume, punch, limiter, sink, nullptr));
+
+    LimiterCapture capture;
+    GstPad* sinkPad = gst_element_get_static_pad(sink, "sink");
+    assert(sinkPad);
+    gst_pad_add_probe(sinkPad, GST_PAD_PROBE_TYPE_BUFFER, &captureLimiterOutput, &capture,
+                      nullptr);
+    gst_object_unref(sinkPad);
+    assert(gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE);
+
+    constexpr int kFrames = 48000;
+    GstBuffer* buffer =
+        gst_buffer_new_allocate(nullptr, kFrames * 2 * sizeof(float), nullptr);
+    GstMapInfo map;
+    assert(gst_buffer_map(buffer, &map, GST_MAP_WRITE));
+    auto* samples = reinterpret_cast<float*>(map.data);
+    for (int i = 0; i < kFrames; ++i) {
+      const float value =
+          static_cast<float>(2.0 * std::sin(2.0 * M_PI * 100.0 * i / 48000.0));
+      samples[2 * i] = value;
+      samples[2 * i + 1] = value;
+    }
+    gst_buffer_unmap(buffer, &map);
+    GST_BUFFER_PTS(buffer) = 0;
+    GST_BUFFER_DURATION(buffer) = static_cast<GstClockTime>(kFrames) * GST_SECOND / 48000;
+    assert(gst_app_src_push_buffer(GST_APP_SRC(appsrc), buffer) == GST_FLOW_OK);
+    assert(gst_app_src_end_of_stream(GST_APP_SRC(appsrc)) == GST_FLOW_OK);
+
+    GstBus* bus = gst_element_get_bus(pipeline);
+    GstMessage* message = gst_bus_timed_pop_filtered(
+        bus, 5 * GST_SECOND, static_cast<GstMessageType>(GST_MESSAGE_EOS | GST_MESSAGE_ERROR));
+    const bool reachedEos = message && GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS;
+    if (message) gst_message_unref(message);
+    gst_object_unref(bus);
+
+    // With negotiated caps the look-ahead delay is reported to upstream latency queries.
+    GstPad* limiterSrc = gst_element_get_static_pad(limiter, "src");
+    assert(limiterSrc);
+    GstQuery* latency = gst_query_new_latency();
+    const gboolean latencyOk = gst_pad_query(limiterSrc, latency);
+    gboolean live = FALSE;
+    GstClockTime minLatency = 0;
+    GstClockTime maxLatency = 0;
+    if (latencyOk) gst_query_parse_latency(latency, &live, &minLatency, &maxLatency);
+    gst_query_unref(latency);
+    gst_object_unref(limiterSrc);
+
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(pipeline);
+
+    assert(reachedEos);
+    assert(latencyOk);
+    assert(minLatency >= 8 * GST_MSECOND);
+    assert(capture.finite);
+    assert(capture.sawNonZero);
+    assert(capture.samplesSeen == static_cast<gsize>(kFrames + 384) * 2);
+    assert(capture.peak > 0.5f);
+    assert(capture.peak <= static_cast<float>(orchard::PeakLimiter::kCeiling) + 1e-5f);
+    std::cout << "Sound-FX chain output peak=" << capture.peak
+              << " frames=" << capture.samplesSeen / 2 << "\n";
+  }
 
   QTimer::singleShot(50, &app, &QCoreApplication::quit);
   return app.exec();

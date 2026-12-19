@@ -62,7 +62,9 @@ class WidevineCdmHost {
 
   enum class Scheme { Unencrypted, Cenc, Cbcs };
 
-  /// Decrypts a single fMP4 audio sample in-process.
+  /// Decrypts a single fMP4 audio sample in-process. `keyMissingOut` is set
+  /// when the CDM has no usable key (for example after the licence expired),
+  /// so callers can renew the licence and retry instead of failing playback.
   bool decryptSample(const uint8_t* data,
                      uint32_t size,
                      Scheme scheme,
@@ -73,7 +75,8 @@ class WidevineCdmHost {
                      uint32_t skipByteBlock,
                      int64_t timestampUs,
                      std::vector<uint8_t>* decryptedOut,
-                     std::string* errorOut = nullptr);
+                     std::string* errorOut = nullptr,
+                     bool* keyMissingOut = nullptr);
 
  private:
   struct Impl;

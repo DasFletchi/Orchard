@@ -487,7 +487,9 @@ bool WidevineCdmHost::decryptSample(const uint8_t* data,
                                     uint32_t skipByteBlock,
                                     int64_t timestampUs,
                                     std::vector<uint8_t>* decryptedOut,
-                                    std::string* errorOut) {
+                                    std::string* errorOut,
+                                    bool* keyMissingOut) {
+  if (keyMissingOut) *keyMissingOut = false;
   if (!data || size == 0 || !decryptedOut) {
     if (errorOut) *errorOut = "Empty sample";
     return false;
@@ -527,6 +529,7 @@ bool WidevineCdmHost::decryptSample(const uint8_t* data,
   DecryptedBlockImpl output;
   const cdm::Status status = impl_->cdm->Decrypt(input, &output);
   if (status != cdm::kSuccess || !output.DecryptedBuffer()) {
+    if (keyMissingOut) *keyMissingOut = (status == cdm::kNoKey);
     if (errorOut) {
       *errorOut = "CDM Decrypt failed with status " + std::to_string(status);
     }

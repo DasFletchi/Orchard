@@ -347,7 +347,9 @@ bool Mp4Decryptor::decryptMediaSegment(const uint8_t* data,
                                        WidevineCdmHost& cdm,
                                        std::vector<DecryptedAudioFrame>* outFrames,
                                        std::string* errorOut,
-                                       const std::atomic<bool>* cancel) {
+                                       const std::atomic<bool>* cancel,
+                                       bool* keyMissingOut) {
+  if (keyMissingOut) *keyMissingOut = false;
   if (!data || size == 0 || !outFrames) {
     if (errorOut) *errorOut = "Empty media segment";
     return false;
@@ -448,9 +450,12 @@ bool Mp4Decryptor::decryptMediaSegment(const uint8_t* data,
       const uint64_t durNs = (static_cast<uint64_t>(samp.duration) * 1000000000ULL) / timescale;
 
       std::vector<uint8_t> plain;
+      bool keyMissing = false;
       if (!cdm.decryptSample(data + samplePos, samp.size, initInfo.scheme, initInfo.defaultKeyId, iv,
                              subsamples, initInfo.cryptByteBlock, initInfo.skipByteBlock,
-                             static_cast<int64_t>(ptsNs / 1000ULL), &plain, errorOut)) {
+                             static_cast<int64_t>(ptsNs / 1000ULL), &plain, errorOut,
+                             &keyMissing)) {
+        if (keyMissingOut) *keyMissingOut = keyMissing;
         return false;
       }
 

@@ -27,6 +27,8 @@
 #include "../core/HttpClient.h"
 #include "HlsPlaylist.h"
 #include "Mp4Decryptor.h"
+#include "PeakLimiterElement.h"
+#include "SoundFx.h"
 #include "WidevineCdmHost.h"
 
 namespace orchard {
@@ -38,6 +40,13 @@ struct AudioPlayer::TrackSession {
   std::vector<double> segmentStartSec;
   std::vector<std::vector<DecryptedAudioFrame>> decodedSegments;
   std::mutex segMutex;
+  // Exact license request that succeeded. A long pause can expire the CDM
+  // keys; keeping this lets the worker renew the licence and continue the
+  // current track instead of stopping with "no key" and forcing a restart.
+  bool needsLicense = false;
+  QString licenseUrl;
+  std::vector<uint8_t> licensePssh;
+  LicenseAttempt licenseAttempt;
 };
 
 struct AudioPlayer::PreparedTrack {
@@ -57,7 +66,6 @@ struct AudioPlayer::GstHandles {
   GstElement* volume = nullptr;
   GstElement* equalizer = nullptr;
   GstElement* punch = nullptr;
-  GstElement* limiter = nullptr;
   bool isUriMode = false;
 };
 
@@ -76,13 +84,11 @@ void ensureGstInit() {
 bool detectSoundFxPlugins() {
   GstElement* eq = gst_element_factory_make("equalizer-10bands", nullptr);
   GstElement* punch = gst_element_factory_make("audiodynamic", nullptr);
-  GstElement* limiter = gst_element_factory_make("rglimiter", nullptr);
   GstElement* caps = gst_element_factory_make("capsfilter", nullptr);
   if (eq) gst_object_unref(eq);
   if (punch) gst_object_unref(punch);
-  if (limiter) gst_object_unref(limiter);
   if (caps) gst_object_unref(caps);
-  return eq && punch && limiter && caps;
+  return eq && punch && caps;
 }
 
 void traceStream(const QString& msg);
@@ -206,24 +212,6 @@ bool transientFetchFailure(const HttpResponse& resp) {
   return resp.statusCode >= 500;
 }
 
-/// Bass shelf and a gentle presence lift. The bands are those of
-/// equalizer-10bands: 29, 59, 119, 237, 474, 947, 1889, 3770, 7523, 15011 Hz.
-/// The chain is EQ -> volume -> dynamics: the compressor is also the final
-/// safety limiter, so a loud master cannot leave the pipeline above full scale.
-constexpr double kMaxBassDb = 8.0;
-constexpr double kFxPreampDb = -5.0;
-constexpr double kPunchMakeupDb = 1.5;
-
-/// The volume stage also owns the bass headroom and the punch make-up gain.
-/// Keeping the formula here means setVolume() and a live FX change agree.
-double soundFxVolume(double volume01, double bassAmount, bool punchEnabled) {
-  const double bass = std::clamp(bassAmount, 0.0, 1.0);
-  const double gainDb = kFxPreampDb * bass + (punchEnabled ? kPunchMakeupDb : 0.0);
-  // Values above 1.0 are intentional: the compressor/limiter follows this
-  // stage and catches the peaks instead of letting the sink clip them.
-  return std::clamp(volume01 * std::pow(10.0, gainDb / 20.0), 0.0, 2.0);
-}
-
 bool linkChain(const std::vector<GstElement*>& chain) {
   for (size_t i = 1; i < chain.size(); ++i) {
     if (!gst_element_link(chain[i - 1], chain[i])) return false;
@@ -239,9 +227,11 @@ int hlsAssetPreference(const QString& flavor, const QString& url) {
   return HlsPlaylist::assetPreference(flavor.toStdString(), url.toStdString());
 }
 
+/// The chain is EQ -> volume -> punch -> final safety limiter. The limiter is a
+/// built-in element outside the optional Sound-FX plugins, so plain playback
+/// is protected from hot masters and lossy-codec peaks too.
 void applySoundFx(GstElement* equalizer,
                   GstElement* punch,
-                  GstElement* limiter,
                   GstElement* volume,
                   double bassAmount,
                   bool punchEnabled,
@@ -249,35 +239,29 @@ void applySoundFx(GstElement* equalizer,
   const double bass = std::clamp(bassAmount, 0.0, 1.0);
   if (equalizer) {
     g_object_set(equalizer,
-                 "band0", kMaxBassDb * bass,
-                 "band1", 7.0 * bass,
-                 "band2", 5.0 * bass,
-                 "band3", 2.0 * bass,
-                 "band4", 0.0,
-                 "band5", -1.0 * bass,
-                 "band6", 0.0,
-                 "band7", 0.75 * bass,
-                 "band8", 1.0 * bass,
-                 "band9", 0.5 * bass,
+                 "band0", bassBandGainDb(0, bass),
+                 "band1", bassBandGainDb(1, bass),
+                 "band2", bassBandGainDb(2, bass),
+                 "band3", bassBandGainDb(3, bass),
+                 "band4", bassBandGainDb(4, bass),
+                 "band5", bassBandGainDb(5, bass),
+                 "band6", bassBandGainDb(6, bass),
+                 "band7", bassBandGainDb(7, bass),
+                 "band8", bassBandGainDb(8, bass),
+                 "band9", bassBandGainDb(9, bass),
                  nullptr);
   }
   if (punch) {
     if (punchEnabled) {
-      // Soft knee, moderate ratio: denser drums, not a crushed mix. With the
-      // make-up gain the result stays bounded below the limiter threshold.
-      g_object_set(punch, "mode", 0, "characteristics", 1, "threshold", 0.8, "ratio", 6.0,
-                   nullptr);
+      // Soft-knee compression (ratio < 1) for denser drums without expanding
+      // peaks. The make-up gain lives in the preceding volume stage.
+      g_object_set(punch, "mode", 0, "characteristics", 1, "threshold", kPunchThreshold,
+                   "ratio", kPunchRatio, nullptr);
     } else {
-      // audiodynamic is not a limiter. At ratio 1/threshold 1 it is an exact
-      // bypass; the real peak limiter is the rglimiter later in the chain.
+      // At threshold 1 and ratio 1 audiodynamic is an exact bypass.
       g_object_set(punch, "mode", 0, "characteristics", 1, "threshold", 1.0, "ratio", 1.0,
                    nullptr);
     }
-  }
-  if (limiter) {
-    // The limiter is not just safety for a boosted signal: leaving it always
-    // on would make the neutral setting measurably quieter than plain audio.
-    g_object_set(limiter, "enabled", bass > 0.0 || punchEnabled, nullptr);
   }
   if (volume) {
     // Only compensate for effects that are actually in the chain: missing
@@ -505,14 +489,18 @@ bool AudioPlayer::waitForSoundFx(int timeoutMs) const {
 }
 
 void AudioPlayer::setCredentials(const QString& developerToken, const QString& musicUserToken) {
-  const bool accountChanged =
-      developerToken_ != developerToken || musicUserToken_ != musicUserToken;
-  developerToken_ = developerToken;
-  musicUserToken_ = musicUserToken;
+  bool accountChanged = false;
+  {
+    std::lock_guard<std::mutex> lock(credentialsMutex_);
+    accountChanged = musicUserToken_ != musicUserToken;
+    developerToken_ = developerToken;
+    musicUserToken_ = musicUserToken;
+  }
+  // A rotated developer token belongs to the same account. Only a changed
+  // user token invalidates the prepared/active CDM licences; closing them on a
+  // routine token refresh made the next decrypt fail with "no key".
   if (!accountChanged) return;
 
-  // A prepared session contains a licence for the previous account. It must
-  // never be reused just because the next account selects the same song id.
   cancelPrefetch();
   clearPreparedTrack();
   std::string previousSession;
@@ -524,6 +512,12 @@ void AudioPlayer::setCredentials(const QString& developerToken, const QString& m
   if (!previousSession.empty()) {
     postLifecycle([this, previousSession] { cdm_->closeSession(previousSession); });
   }
+}
+
+void AudioPlayer::snapshotCredentials(QString* developerToken, QString* musicUserToken) const {
+  std::lock_guard<std::mutex> lock(credentialsMutex_);
+  if (developerToken) *developerToken = developerToken_;
+  if (musicUserToken) *musicUserToken = musicUserToken_;
 }
 
 void AudioPlayer::setState(PlaybackState s) {
@@ -575,7 +569,10 @@ void AudioPlayer::prefetchAppleTrack(const QString& songId,
                                      const QString& catalogId,
                                      bool isLibraryItem,
                                      const QString& fallbackPreviewUrl) {
-  if (developerToken_.isEmpty() || musicUserToken_.isEmpty()) return;
+  QString devTok;
+  QString userTok;
+  snapshotCredentials(&devTok, &userTok);
+  if (devTok.isEmpty() || userTok.isEmpty()) return;
   {
     std::lock_guard<std::mutex> lock(preparedMutex_);
     if (preparedTrack_ && preparedTrack_->songId == songId &&
@@ -598,8 +595,6 @@ void AudioPlayer::prefetchAppleTrack(const QString& songId,
   prefetchCancelToken_ = token;
   prefetchBusy_.store(true, std::memory_order_relaxed);
   const uint64_t pgen = prefetchGeneration_.load(std::memory_order_relaxed);
-  const QString devTok = developerToken_;
-  const QString userTok = musicUserToken_;
   prefetchWorker_ = std::thread([this, pgen, token, songId, catalogId, isLibraryItem,
                                  fallbackPreviewUrl, devTok, userTok]() {
     beginTraceEpoch();
@@ -899,6 +894,12 @@ void AudioPlayer::prefetchAppleTrack(const QString& songId,
         discardSession();
         return;
       }
+      if (winningIndex >= 0) {
+        session->needsLicense = true;
+        session->licenseUrl = licenseUrl;
+        session->licensePssh = widevine.pssh;
+        session->licenseAttempt = attempts[static_cast<size_t>(winningIndex)];
+      }
       traceStream(QStringLiteral("prefetch licence ok idlen=%1").arg(session->cdmSessionId.size()));
     }
 
@@ -975,7 +976,10 @@ void AudioPlayer::playAppleTrack(const QString& songId,
                                  const QString& fallbackPreviewUrl) {
   // A clear stream needs no CDM at all, so the CDM requirement is only checked
   // once the init segment says the stream is encrypted.
-  if (developerToken_.isEmpty() || musicUserToken_.isEmpty()) {
+  QString devTok;
+  QString userTok;
+  snapshotCredentials(&devTok, &userTok);
+  if (devTok.isEmpty() || userTok.isEmpty()) {
     if (!fallbackPreviewUrl.isEmpty()) {
       setQualityLabel(QStringLiteral("Preview"));
       playDirectUrl(fallbackPreviewUrl);
@@ -1028,9 +1032,6 @@ void AudioPlayer::playAppleTrack(const QString& songId,
     if (!previousCdmSession.empty()) cdm_->closeSession(previousCdmSession);
     teardownPipeline();
   });
-
-  const QString devTok = developerToken_;
-  const QString userTok = musicUserToken_;
 
   startWorker([this, songId, catalogId, isLibraryItem, fallbackPreviewUrl, devTok, userTok,
                prepared](uint64_t gen, const std::atomic<bool>& cancel) {
@@ -1713,6 +1714,12 @@ void AudioPlayer::playAppleTrack(const QString& songId,
         });
         return;
       }
+      if (winningIndex >= 0) {
+        session->needsLicense = true;
+        session->licenseUrl = licenseUrl;
+        session->licensePssh = pssh;
+        session->licenseAttempt = attempts[static_cast<size_t>(winningIndex)];
+      }
     }
 
     // Build segment timeline index & pre-allocate cache slots
@@ -1772,6 +1779,111 @@ void AudioPlayer::playAppleTrack(const QString& songId,
 
     pushFramesForSegmentRange(session, 0, 0, gen, cancel);
   });
+}
+
+bool AudioPlayer::renewTrackLicense(const std::shared_ptr<TrackSession>& session,
+                                    const QString& developerToken,
+                                    const QString& musicUserToken,
+                                    const std::atomic<bool>& cancel,
+                                    std::string* errorOut) {
+  auto setError = [errorOut](std::string message) {
+    if (errorOut) *errorOut = std::move(message);
+  };
+  if (!cdmReady_ || !session || !session->needsLicense || session->licenseUrl.isEmpty() ||
+      session->licensePssh.empty() || session->licenseAttempt.uri.empty() ||
+      session->licenseAttempt.adamId.empty()) {
+    setError("missing licence renewal data");
+    return false;
+  }
+  if (cancel.load(std::memory_order_relaxed)) return false;
+
+  std::string newSessionId;
+  std::vector<uint8_t> challenge;
+  std::string cdmErr;
+  if (!cdm_->createLicenseRequest(session->licensePssh, &newSessionId, &challenge, &cdmErr)) {
+    setError(cdmErr.empty() ? "CDM could not create a renewal session" : cdmErr);
+    return false;
+  }
+  auto closeNewSession = [&]() {
+    if (!newSessionId.empty()) {
+      cdm_->closeSession(newSessionId);
+      newSessionId.clear();
+    }
+  };
+  if (cancel.load(std::memory_order_relaxed)) {
+    closeNewSession();
+    return false;
+  }
+
+  const std::string body =
+      widevineLicenseBody(challenge, session->licenseAttempt.uri, session->licenseAttempt.adamId,
+                          session->licenseAttempt.isLibrary);
+  const auto headers = buildAppleHeaders(developerToken, musicUserToken);
+  constexpr int kRenewalAttempts = 3;
+  HttpResponse licResp;
+  std::vector<uint8_t> licBytes;
+  std::string licErr;
+  bool licensed = false;
+  for (int attempt = 1; attempt <= kRenewalAttempts; ++attempt) {
+    if (cancel.load(std::memory_order_relaxed)) {
+      closeNewSession();
+      return false;
+    }
+    licResp = HttpClient::postJson(session->licenseUrl.toStdString(), body, headers, &cancel);
+    if (cancel.load(std::memory_order_relaxed)) {
+      closeNewSession();
+      return false;
+    }
+    licensed =
+        widevineLicenseBytesFromResponse(licResp.statusCode, licResp.text(), &licBytes, &licErr);
+    if (licensed || attempt == kRenewalAttempts || !transientFetchFailure(licResp)) break;
+    traceStream(QStringLiteral("licence renewal retry attempt=%1 http=%2")
+                    .arg(attempt + 1)
+                    .arg(licResp.statusCode));
+    const int pauseMs = 400 * attempt;
+    for (int waited = 0; waited < pauseMs && !cancel.load(std::memory_order_relaxed);
+         waited += 100) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
+  if (!licensed) {
+    closeNewSession();
+    if (!licResp.error.empty()) licErr += " (" + licResp.error + ")";
+    setError(licErr);
+    return false;
+  }
+  if (!cdm_->updateSession(newSessionId, licBytes, &cdmErr)) {
+    closeNewSession();
+    setError(cdmErr.empty() ? "CDM rejected the renewed licence" : cdmErr);
+    return false;
+  }
+  if (cancel.load(std::memory_order_relaxed)) {
+    closeNewSession();
+    return false;
+  }
+
+  // Swap the session only while this track is still active. A concurrent track
+  // switch snapshots and closes the current id under the same mutex, so the
+  // new session is either installed or closed here, never leaked.
+  std::string oldSessionId;
+  bool installed = false;
+  {
+    std::lock_guard<std::mutex> lock(sessionMutex_);
+    if (!cancel.load(std::memory_order_relaxed) && activeSession_ == session) {
+      oldSessionId = session->cdmSessionId;
+      session->cdmSessionId = newSessionId;
+      installed = true;
+    }
+  }
+  if (!installed) {
+    closeNewSession();
+    return false;
+  }
+  if (!oldSessionId.empty()) cdm_->closeSession(oldSessionId);
+  traceStream(QStringLiteral("licence renewed old=%1 new=%2")
+                  .arg(oldSessionId.size())
+                  .arg(newSessionId.size()));
+  return true;
 }
 
 void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> session,
@@ -1859,10 +1971,32 @@ void AudioPlayer::pushFramesForSegmentRange(std::shared_ptr<TrackSession> sessio
       }
 
       std::string decErr;
+      bool keyMissing = false;
       traceStream(QStringLiteral("segment decrypt start i=%1").arg(i));
-      if (!Mp4Decryptor::decryptMediaSegment(segResp.body.data(), segResp.body.size(),
-                                             session->initInfo, *cdm_, &frames, &decErr,
-                                             &cancel)) {
+      bool decrypted = Mp4Decryptor::decryptMediaSegment(
+          segResp.body.data(), segResp.body.size(), session->initInfo, *cdm_, &frames, &decErr,
+          &cancel, &keyMissing);
+      if (!decrypted && !aborted() && keyMissing && session->needsLicense) {
+        // A long pause can outlive the Widevine licence. Its keys are then no
+        // longer usable (kNoKey/status 2). Renew the same session's licence
+        // and retry the downloaded segment so playback never restarts.
+        traceStream(QStringLiteral("segment decrypt missing key i=%1 renewing licence").arg(i));
+        QString devTok;
+        QString userTok;
+        snapshotCredentials(&devTok, &userTok);
+        std::string renewErr;
+        if (renewTrackLicense(session, devTok, userTok, cancel, &renewErr)) {
+          decErr.clear();
+          keyMissing = false;
+          traceStream(QStringLiteral("segment decrypt retry i=%1 after licence renewal").arg(i));
+          decrypted = Mp4Decryptor::decryptMediaSegment(
+              segResp.body.data(), segResp.body.size(), session->initInfo, *cdm_, &frames,
+              &decErr, &cancel, &keyMissing);
+        } else if (!renewErr.empty()) {
+          decErr = renewErr;
+        }
+      }
+      if (!decrypted) {
         if (aborted()) return;
         traceStream(QStringLiteral("segment decrypt failed i=%1 err=%2").arg(i).arg(QString::fromStdString(decErr)));
         fail(QString::fromStdString(decErr));
@@ -2036,38 +2170,42 @@ bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConf
   GstElement* resamp = gst_element_factory_make("audioresample", "resamp");
   GstElement* eq = gst_element_factory_make("equalizer-10bands", "eq");
   GstElement* punch = gst_element_factory_make("audiodynamic", "punch");
-  GstElement* limiter = gst_element_factory_make("rglimiter", "limiter");
   GstElement* fxCaps = gst_element_factory_make("capsfilter", "fx-caps");
   GstElement* vol = gst_element_factory_make("volume", "vol");
+  GstElement* peakLimiter = createPeakLimiterElement();
   GstElement* sink = createPreferredAudioSink();
 
-  if (!pipeline || !appsrc || !parse || !dec || !conv || !resamp || !vol || !sink) {
+  if (!pipeline || !appsrc || !parse || !dec || !conv || !resamp || !fxCaps || !vol ||
+      !peakLimiter || !sink) {
     if (pipeline) gst_object_unref(pipeline);
+    if (appsrc) gst_object_unref(appsrc);
+    if (parse) gst_object_unref(parse);
+    if (dec) gst_object_unref(dec);
+    if (conv) gst_object_unref(conv);
+    if (resamp) gst_object_unref(resamp);
     if (eq) gst_object_unref(eq);
     if (punch) gst_object_unref(punch);
-    if (limiter) gst_object_unref(limiter);
     if (fxCaps) gst_object_unref(fxCaps);
+    if (vol) gst_object_unref(vol);
+    if (peakLimiter) gst_object_unref(peakLimiter);
+    if (sink) gst_object_unref(sink);
     return false;
   }
 
-  // The float cap is not cosmetic. An S16 equalizer would clip the +8 dB shelf
-  // before the preamp/limiter can catch it; F32 keeps that headroom intact.
-  const bool useFx = eq && punch && limiter && fxCaps;
+  // F32 is required even when Sound-FX is off: an S16 converter or equalizer
+  // would clip boosted samples before the volume stage and the final limiter
+  // can handle them. The cap also fixes the layout the built-in limiter needs.
+  const bool useFx = eq && punch;
   if (!useFx) {
     if (eq) gst_object_unref(eq);
     if (punch) gst_object_unref(punch);
-    if (limiter) gst_object_unref(limiter);
-    if (fxCaps) gst_object_unref(fxCaps);
     eq = nullptr;
     punch = nullptr;
-    limiter = nullptr;
-    fxCaps = nullptr;
-  } else {
-    GstCaps* floatCaps =
-        gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING, "F32LE", nullptr);
-    g_object_set(fxCaps, "caps", floatCaps, nullptr);
-    gst_caps_unref(floatCaps);
   }
+  GstCaps* floatCaps = gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING, "F32LE",
+                                           "layout", G_TYPE_STRING, "interleaved", nullptr);
+  g_object_set(fxCaps, "caps", floatCaps, nullptr);
+  gst_caps_unref(floatCaps);
 
   traceStream(QStringLiteral("aac pipeline asc=%1B rate=%2 channels=%3 fx=%4")
                   .arg(audioSpecificConfig.size())
@@ -2094,26 +2232,24 @@ bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConf
                guint64(4 * 1024 * 1024), nullptr);
   gst_caps_unref(caps);
 
-  applySoundFx(eq, punch, limiter, vol, bassBoost_.load(std::memory_order_relaxed),
+  applySoundFx(eq, punch, vol, bassBoost_.load(std::memory_order_relaxed),
                punchEnabled_.load(std::memory_order_relaxed), volume_.load(std::memory_order_relaxed));
 
-  gst_bin_add_many(GST_BIN(pipeline), appsrc, parse, dec, conv, resamp, vol, sink, nullptr);
+  gst_bin_add_many(GST_BIN(pipeline), appsrc, parse, dec, conv, resamp, fxCaps, vol,
+                   peakLimiter, sink, nullptr);
   if (useFx) {
-    gst_bin_add(GST_BIN(pipeline), fxCaps);
     gst_bin_add(GST_BIN(pipeline), eq);
     gst_bin_add(GST_BIN(pipeline), punch);
-    gst_bin_add(GST_BIN(pipeline), limiter);
   }
-  std::vector<GstElement*> chain = {appsrc, parse, dec, conv, resamp};
+  std::vector<GstElement*> chain = {appsrc, parse, dec, conv, resamp, fxCaps};
   if (useFx) {
-    chain.push_back(fxCaps);
     chain.push_back(eq);
   }
   chain.push_back(vol);
   if (useFx) {
     chain.push_back(punch);
-    chain.push_back(limiter);
   }
+  chain.push_back(peakLimiter);
   chain.push_back(sink);
   if (!linkChain(chain)) {
     gst_object_unref(pipeline);
@@ -2138,7 +2274,6 @@ bool AudioPlayer::setupAacPipeline(const std::vector<uint8_t>& audioSpecificConf
     gst_->volume = vol;
     gst_->equalizer = useFx ? eq : nullptr;
     gst_->punch = useFx ? punch : nullptr;
-    gst_->limiter = useFx ? limiter : nullptr;
     gst_->isUriMode = false;
   }
   // Never hold the mutex across a state change: the UI polls the pipeline every
@@ -2163,58 +2298,56 @@ bool AudioPlayer::setupUriPipeline(const QString& uri) {
   GstElement* resamp = gst_element_factory_make("audioresample", "resamp");
   GstElement* eq = gst_element_factory_make("equalizer-10bands", "eq");
   GstElement* punch = gst_element_factory_make("audiodynamic", "punch");
-  GstElement* limiter = gst_element_factory_make("rglimiter", "limiter");
   GstElement* fxCaps = gst_element_factory_make("capsfilter", "fx-caps");
   GstElement* vol = gst_element_factory_make("volume", "vol");
+  GstElement* peakLimiter = createPeakLimiterElement();
   GstElement* sink = createPreferredAudioSink();
 
-  if (!pipeline || !src || !conv || !resamp || !vol || !sink) {
+  if (!pipeline || !src || !conv || !resamp || !fxCaps || !vol || !peakLimiter || !sink) {
     if (pipeline) gst_object_unref(pipeline);
+    if (src) gst_object_unref(src);
+    if (conv) gst_object_unref(conv);
+    if (resamp) gst_object_unref(resamp);
     if (eq) gst_object_unref(eq);
     if (punch) gst_object_unref(punch);
-    if (limiter) gst_object_unref(limiter);
     if (fxCaps) gst_object_unref(fxCaps);
+    if (vol) gst_object_unref(vol);
+    if (peakLimiter) gst_object_unref(peakLimiter);
+    if (sink) gst_object_unref(sink);
     return false;
   }
 
-  const bool useFx = eq && punch && limiter && fxCaps;
+  const bool useFx = eq && punch;
   if (!useFx) {
     if (eq) gst_object_unref(eq);
     if (punch) gst_object_unref(punch);
-    if (limiter) gst_object_unref(limiter);
-    if (fxCaps) gst_object_unref(fxCaps);
     eq = nullptr;
     punch = nullptr;
-    limiter = nullptr;
-    fxCaps = nullptr;
-  } else {
-    GstCaps* floatCaps =
-        gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING, "F32LE", nullptr);
-    g_object_set(fxCaps, "caps", floatCaps, nullptr);
-    gst_caps_unref(floatCaps);
   }
+  GstCaps* floatCaps = gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING, "F32LE",
+                                           "layout", G_TYPE_STRING, "interleaved", nullptr);
+  g_object_set(fxCaps, "caps", floatCaps, nullptr);
+  gst_caps_unref(floatCaps);
 
   g_object_set(src, "uri", uri.toUtf8().constData(), nullptr);
-  applySoundFx(eq, punch, limiter, vol, bassBoost_.load(std::memory_order_relaxed),
+  applySoundFx(eq, punch, vol, bassBoost_.load(std::memory_order_relaxed),
                punchEnabled_.load(std::memory_order_relaxed), volume_.load(std::memory_order_relaxed));
 
-  gst_bin_add_many(GST_BIN(pipeline), src, conv, resamp, vol, sink, nullptr);
+  gst_bin_add_many(GST_BIN(pipeline), src, conv, resamp, fxCaps, vol, peakLimiter, sink,
+                   nullptr);
   if (useFx) {
-    gst_bin_add(GST_BIN(pipeline), fxCaps);
     gst_bin_add(GST_BIN(pipeline), eq);
     gst_bin_add(GST_BIN(pipeline), punch);
-    gst_bin_add(GST_BIN(pipeline), limiter);
   }
-  std::vector<GstElement*> chain = {conv, resamp};
+  std::vector<GstElement*> chain = {conv, resamp, fxCaps};
   if (useFx) {
-    chain.push_back(fxCaps);
     chain.push_back(eq);
   }
   chain.push_back(vol);
   if (useFx) {
     chain.push_back(punch);
-    chain.push_back(limiter);
   }
+  chain.push_back(peakLimiter);
   chain.push_back(sink);
   if (!linkChain(chain)) {
     gst_object_unref(pipeline);
@@ -2239,7 +2372,6 @@ bool AudioPlayer::setupUriPipeline(const QString& uri) {
     gst_->volume = vol;
     gst_->equalizer = useFx ? eq : nullptr;
     gst_->punch = useFx ? punch : nullptr;
-    gst_->limiter = useFx ? limiter : nullptr;
     gst_->isUriMode = true;
   }
   const GstStateChangeReturn stateRet = gst_element_set_state(pipeline, GST_STATE_PLAYING);
@@ -2263,7 +2395,6 @@ void AudioPlayer::teardownPipeline() {
     gst_->volume = nullptr;
     gst_->equalizer = nullptr;
     gst_->punch = nullptr;
-    gst_->limiter = nullptr;
   }
   if (!pipeline) return;
   decodeProbeAttached_.store(false, std::memory_order_relaxed);
@@ -2442,22 +2573,19 @@ void AudioPlayer::applySoundFxToPipeline() {
     soundFxJobQueued_.store(false, std::memory_order_relaxed);
     GstElement* eq = nullptr;
     GstElement* punch = nullptr;
-    GstElement* limiter = nullptr;
     GstElement* volume = nullptr;
     {
       std::lock_guard<std::mutex> lock(gstMutex_);
       if (gst_->equalizer) eq = GST_ELEMENT(gst_object_ref(gst_->equalizer));
       if (gst_->punch) punch = GST_ELEMENT(gst_object_ref(gst_->punch));
-      if (gst_->limiter) limiter = GST_ELEMENT(gst_object_ref(gst_->limiter));
       if (gst_->volume) volume = GST_ELEMENT(gst_object_ref(gst_->volume));
     }
-    if (!eq && !punch && !limiter && !volume) return;
-    applySoundFx(eq, punch, limiter, volume, bassBoost_.load(std::memory_order_relaxed),
+    if (!eq && !punch && !volume) return;
+    applySoundFx(eq, punch, volume, bassBoost_.load(std::memory_order_relaxed),
                  punchEnabled_.load(std::memory_order_relaxed),
                  volume_.load(std::memory_order_relaxed));
     if (eq) gst_object_unref(eq);
     if (punch) gst_object_unref(punch);
-    if (limiter) gst_object_unref(limiter);
     if (volume) gst_object_unref(volume);
   });
 }

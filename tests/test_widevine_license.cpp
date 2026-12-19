@@ -54,6 +54,31 @@ int main(int argc, char* argv[]) {
   assert(!json.contains(QStringLiteral("X-Apple-Renewal")));
   assert(json.size() == 6);
 
+  // License responses (used by initial licensing and silent renewal after a
+  // long pause) decode the base64 `license` field and surface Apple refusals.
+  std::vector<uint8_t> licenseBytes = {0xff};
+  std::string licenseErr;
+  assert(orchard::widevineLicenseBytesFromResponse(
+      200, R"({"license":"AQID"})", &licenseBytes, &licenseErr));
+  assert((licenseBytes == std::vector<uint8_t>{0x01, 0x02, 0x03}));
+  assert(!orchard::widevineLicenseBytesFromResponse(
+      403, R"({"status":-1003,"errorCode":-42585,"message":"nope"})",
+      &licenseBytes, &licenseErr));
+  assert(licenseBytes.empty());
+  assert(licenseErr.find("HTTP 403") != std::string::npos);
+  assert(licenseErr.find("status -1003") != std::string::npos);
+  assert(licenseErr.find("code -42585") != std::string::npos);
+  assert(licenseErr.find("nope") != std::string::npos);
+  assert(!orchard::widevineLicenseBytesFromResponse(
+      200, R"({"status":-1021})", &licenseBytes, &licenseErr));
+  assert(licenseErr.find("status -1021") != std::string::npos);
+  assert(!orchard::widevineLicenseBytesFromResponse(
+      200, R"({"license":""})", &licenseBytes, &licenseErr));
+  assert(licenseBytes.empty());
+  assert(!orchard::widevineLicenseBytesFromResponse(
+      200, R"({"license":"!"})", &licenseBytes, &licenseErr));
+  assert(licenseBytes.empty());
+
   // The direct clients forward Apple's key URI untouched; anything else is no
   // key reference at all.
   assert(orchard::widevineLicenseUriVerbatim("data:text/plain;base64,AAECAw==") ==

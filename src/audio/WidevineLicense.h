@@ -31,6 +31,14 @@ std::string widevineLicenseBody(const std::vector<uint8_t>& challenge,
                                 const std::string& adamId,
                                 bool isLibrary);
 
+/// Decodes the base64 `license` field of a license endpoint response. Returns
+/// false and fills `errorOut` when the HTTP status is not 2xx, the license is
+/// missing or empty, or Apple reported a refusal status/code.
+bool widevineLicenseBytesFromResponse(int statusCode,
+                                      const std::string& body,
+                                      std::vector<uint8_t>* licenseOut,
+                                      std::string* errorOut = nullptr);
+
 /// One license request variant. Apple's refusal statuses (-1001/-1003) do not
 /// say which field it disliked, so a refused license is retried with the other
 /// plausible combinations: the key URI as Apple named it, and the ids the

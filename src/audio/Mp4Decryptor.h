@@ -47,13 +47,16 @@ class Mp4Decryptor {
                                Mp4InitInfo* outInfo,
                                std::string* errorOut = nullptr);
 
+  /// Decrypts all samples of a media segment. `keyMissingOut` is set when the
+  /// CDM lacks a usable key, so the caller can renew the licence and retry.
   static bool decryptMediaSegment(const uint8_t* data,
                                   size_t size,
                                   const Mp4InitInfo& initInfo,
                                   WidevineCdmHost& cdm,
                                   std::vector<DecryptedAudioFrame>* outFrames,
                                   std::string* errorOut = nullptr,
-                                  const std::atomic<bool>* cancel = nullptr);
+                                  const std::atomic<bool>* cancel = nullptr,
+                                  bool* keyMissingOut = nullptr);
 };
 
 }  // namespace orchard

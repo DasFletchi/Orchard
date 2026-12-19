@@ -549,7 +549,7 @@ Rectangle {
                     Text {
                         Layout.fillWidth: true
                         visible: !app.soundFxAvailable && !app.soundFxProbing
-                        text: "Sound-FX unavailable: gst-plugins-good (equalizer, audiodynamic, replaygain) is missing."
+                        text: "Sound-FX unavailable: gst-plugins-good (equalizer, audiodynamic) is missing."
                         color: Theme.warning
                         font.pixelSize: 13
                         wrapMode: Text.WordWrap

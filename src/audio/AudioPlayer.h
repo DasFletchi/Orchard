@@ -70,7 +70,8 @@ class AudioPlayer final : public QObject {
   double bassBoost() const { return bassBoost_.load(std::memory_order_relaxed); }
   bool punchEnabled() const { return punchEnabled_.load(std::memory_order_relaxed); }
   /// True when equalizer-10bands, audiodynamic and capsfilter are all present.
-  /// Without the full chain the app deliberately runs the plain pipeline.
+  /// Without the full chain playback stays neutral; the built-in safety
+  /// limiter still protects the output.
   bool hasSoundFx() const;
   /// True once the background plugin probe has a definitive answer.
   bool soundFxProbed() const;
@@ -128,6 +129,14 @@ class AudioPlayer final : public QObject {
   void pollOnce();
   void setState(PlaybackState s);
   void setQualityLabel(const QString& label);
+  void snapshotCredentials(QString* developerToken, QString* musicUserToken) const;
+  /// Replaces an expired CDM session with a freshly licensed one using the
+  /// stored licence request, so playback resumes without a track restart.
+  bool renewTrackLicense(const std::shared_ptr<TrackSession>& session,
+                         const QString& developerToken,
+                         const QString& musicUserToken,
+                         const std::atomic<bool>& cancel,
+                         std::string* errorOut);
   bool setupAacPipeline(const std::vector<uint8_t>& audioSpecificConfig,
                         uint32_t sampleRate,
                         uint16_t channels);
@@ -152,6 +161,9 @@ class AudioPlayer final : public QObject {
                                  uint64_t gen,
                                  const std::atomic<bool>& cancel);
 
+  /// Written on the GUI thread by setCredentials(), read by playback workers
+  /// when they must renew an expired licence.
+  mutable std::mutex credentialsMutex_;
   QString developerToken_;
   QString musicUserToken_;
   std::atomic<PlaybackState> state_{PlaybackState::Stopped};

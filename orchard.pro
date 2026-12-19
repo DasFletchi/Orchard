@@ -18,6 +18,9 @@ HEADERS += \
     $$PWD/src/audio/AudioPlayer.h \
     $$PWD/src/audio/HlsPlaylist.h \
     $$PWD/src/audio/Mp4Decryptor.h \
+    $$PWD/src/audio/PeakLimiter.h \
+    $$PWD/src/audio/PeakLimiterElement.h \
+    $$PWD/src/audio/SoundFx.h \
     $$PWD/src/audio/WidevineCdmHost.h \
     $$PWD/src/audio/WidevineLicense.h \
     $$PWD/src/core/AppleMusicClient.h \
@@ -34,6 +37,8 @@ SOURCES += \
     $$PWD/src/audio/AudioPlayer.cpp \
     $$PWD/src/audio/HlsPlaylist.cpp \
     $$PWD/src/audio/Mp4Decryptor.cpp \
+    $$PWD/src/audio/PeakLimiter.cpp \
+    $$PWD/src/audio/PeakLimiterElement.cpp \
     $$PWD/src/audio/WidevineCdmHost.cpp \
     $$PWD/src/audio/WidevineLicense.cpp \
     $$PWD/src/core/AppleMusicClient.cpp \

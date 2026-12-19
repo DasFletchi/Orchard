@@ -103,4 +103,41 @@ std::string widevineLicenseBody(const std::vector<uint8_t>& challenge,
   return QJsonDocument(body).toJson(QJsonDocument::Compact).toStdString();
 }
 
+bool widevineLicenseBytesFromResponse(int statusCode,
+                                      const std::string& body,
+                                      std::vector<uint8_t>* licenseOut,
+                                      std::string* errorOut) {
+  if (licenseOut) licenseOut->clear();
+  const QJsonObject json =
+      QJsonDocument::fromJson(QByteArray::fromStdString(body)).object();
+  const QString licenseB64 = json.value(QStringLiteral("license")).toString();
+  if (statusCode >= 200 && statusCode < 300 && !licenseB64.isEmpty()) {
+    const QByteArray bytes = QByteArray::fromBase64(licenseB64.toLatin1());
+    if (!bytes.isEmpty()) {
+      if (licenseOut) {
+        licenseOut->assign(reinterpret_cast<const uint8_t*>(bytes.constData()),
+                           reinterpret_cast<const uint8_t*>(bytes.constData()) + bytes.size());
+      }
+      return true;
+    }
+  }
+
+  if (errorOut) {
+    const int licStatus = json.value(QStringLiteral("status")).toInt();
+    const int licErrorCode = json.value(QStringLiteral("errorCode")).toInt();
+    const QString licMessage = json.value(QStringLiteral("message")).toString();
+    QString reason = QStringLiteral("Widevine license request failed (HTTP %1").arg(statusCode);
+    if (licStatus != 0) reason += QStringLiteral(", status %1").arg(licStatus);
+    if (licErrorCode != 0) reason += QStringLiteral(", code %1").arg(licErrorCode);
+    if (!licMessage.isEmpty()) reason += QStringLiteral(": %1").arg(licMessage);
+    reason += QLatin1Char(')');
+    const QString bodySnippet = QString::fromStdString(body).simplified().left(160);
+    if (licMessage.isEmpty() && licErrorCode == 0 && !bodySnippet.isEmpty()) {
+      reason += QStringLiteral(" — %1").arg(bodySnippet);
+    }
+    *errorOut = reason.toStdString();
+  }
+  return false;
+}
+
 }  // namespace orchard
