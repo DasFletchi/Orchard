@@ -23,40 +23,22 @@ Flickable {
         width: root.width - 48
         spacing: 24
 
-        RowLayout {
+        Text {
             Layout.fillWidth: true
-            spacing: 12
-            IconBadge {
-                size: 38
-                iconSize: 19
-                iconPath: Icons.iconSearch
-            }
-            Text {
-                Layout.fillWidth: true
-                text: app.searchQuery === "" ? "Search" : ("Results for \"" + app.searchQuery + "\"")
-                color: Theme.text
-                font.pixelSize: 22
-                font.weight: Font.Bold
-                elide: Text.ElideRight
-            }
+            text: app.searchQuery === "" ? "Search" : ("Results for \"" + app.searchQuery + "\"")
+            color: Theme.text
+            font.pixelSize: 22
+            font.weight: Font.Bold
+            elide: Text.ElideRight
         }
 
-        RowLayout {
+        Text {
             visible: app.searchQuery === "" && !app.searchLoading
-            spacing: 7
-            VectorIcon {
-                width: 14
-                height: 14
-                iconColor: Theme.textDim
-                pathData: Icons.iconInfo
-            }
-            Text {
-                Layout.fillWidth: true
-                text: "Search for songs, albums, artists, or playlists."
-                color: Theme.textMuted
-                font.pixelSize: 13
-                wrapMode: Text.WordWrap
-            }
+            Layout.fillWidth: true
+            text: "Search for songs, albums, artists, or playlists."
+            color: Theme.textMuted
+            font.pixelSize: 13
+            wrapMode: Text.WordWrap
         }
 
         Row {
@@ -68,20 +50,11 @@ Flickable {
             }
         }
 
-        RowLayout {
+        Text {
             visible: app.searchLoading
-            spacing: 6
-            VectorIcon {
-                width: 13
-                height: 13
-                iconColor: Theme.textMuted
-                pathData: Icons.iconRefresh
-            }
-            Text {
-                text: "Searching…"
-                color: Theme.textMuted
-                font.pixelSize: 13
-            }
+            text: "Searching…"
+            color: Theme.textMuted
+            font.pixelSize: 13
         }
 
         // Artists come first: a search for a band name should lead to the
@@ -91,20 +64,11 @@ Flickable {
             Layout.fillWidth: true
             spacing: 12
 
-            RowLayout {
-                spacing: 7
-                VectorIcon {
-                    width: 15
-                    height: 15
-                    iconColor: Theme.accent
-                    pathData: Icons.iconMic
-                }
-                Text {
-                    text: "Artists"
-                    color: Theme.text
-                    font.pixelSize: 15
-                    font.weight: Font.DemiBold
-                }
+            Text {
+                text: "Artists"
+                color: Theme.text
+                font.pixelSize: 15
+                font.weight: Font.DemiBold
             }
 
             Flickable {
@@ -135,9 +99,10 @@ Flickable {
                                 height: 120
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 // A round portrait, the same shape as on the
-                                // artist page. Without artwork a person glyph
-                                // shows instead of an album cover.
+                                // artist page. Search keeps icons out of its
+                                // results, so missing art falls back to an initial.
                                 source: modelData.artworkUrl || ""
+                                fallbackText: (modelData.name || "?").slice(0, 1).toUpperCase()
                             }
 
                             Text {
@@ -187,7 +152,6 @@ Flickable {
 
         CollectionShelf {
             title: "Albums"
-            iconPath: Icons.iconDisc
             collections: app.searchAlbums
             onCollectionOpened: (c) => root.collectionOpened(c)
             onCollectionPlayNow: (c) => root.collectionPlayNow(c)
@@ -195,7 +159,6 @@ Flickable {
 
         CollectionShelf {
             title: "Playlists"
-            iconPath: Icons.iconPlaylist
             collections: app.searchPlaylists
             onCollectionOpened: (c) => root.collectionOpened(c)
             onCollectionPlayNow: (c) => root.collectionPlayNow(c)
@@ -207,20 +170,11 @@ Flickable {
             Layout.fillWidth: true
             spacing: 8
 
-            RowLayout {
-                spacing: 7
-                VectorIcon {
-                    width: 15
-                    height: 15
-                    iconColor: Theme.accent
-                    pathData: Icons.iconSongs
-                }
-                Text {
-                    text: "Songs"
-                    color: Theme.text
-                    font.pixelSize: 15
-                    font.weight: Font.DemiBold
-                }
+            Text {
+                text: "Songs"
+                color: Theme.text
+                font.pixelSize: 15
+                font.weight: Font.DemiBold
             }
 
             Column {
@@ -250,19 +204,10 @@ Flickable {
             Layout.fillWidth: true
             spacing: 10
 
-            RowLayout {
-                spacing: 7
-                VectorIcon {
-                    width: 14
-                    height: 14
-                    iconColor: Theme.warning
-                    pathData: Icons.iconAlert
-                }
-                Text {
-                    text: "Search failed."
-                    color: Theme.textMuted
-                    font.pixelSize: 13
-                }
+            Text {
+                text: "Search failed."
+                color: Theme.textMuted
+                font.pixelSize: 13
             }
 
             Rectangle {
@@ -279,12 +224,6 @@ Flickable {
                     id: searchRetryRow
                     anchors.centerIn: parent
                     spacing: 6
-                    VectorIcon {
-                        width: 13
-                        height: 13
-                        iconColor: Theme.accentText
-                        pathData: Icons.iconRefresh
-                    }
                     Text {
                         id: searchRetryTxt
                         text: "Search again"
@@ -309,22 +248,13 @@ Flickable {
             }
         }
 
-        RowLayout {
+        Text {
             visible: app.searchQuery !== "" && !app.searchLoading && !app.searchError
                      && app.searchTracks.length === 0 && app.searchAlbums.length === 0
                      && app.searchPlaylists.length === 0 && app.searchArtists.length === 0
-            spacing: 7
-            VectorIcon {
-                width: 14
-                height: 14
-                iconColor: Theme.textDim
-                pathData: Icons.iconInfo
-            }
-            Text {
-                text: "No results found."
-                color: Theme.textMuted
-                font.pixelSize: 13
-            }
+            text: "No results found."
+            color: Theme.textMuted
+            font.pixelSize: 13
         }
     }
 }

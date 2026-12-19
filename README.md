@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Qt 6](https://img.shields.io/badge/Qt-6%20%2F%20QML-41CD52.svg)](https://www.qt.io/)
 [![Platform: Linux](https://img.shields.io/badge/Platform-Linux%20(Wayland%20%2F%20X11)-FCC624.svg)](https://github.com/DasFletchi/Orchard/releases)
-[![Release](https://img.shields.io/github/v/release/DasFletchi/Orchard?label=Download%20AppImage&color=1a66d6)](https://github.com/DasFletchi/Orchard/releases/latest)
+[![Release](https://img.shields.io/github/v/release/DasFletchi/Orchard?label=Download%20AppImage&color=fa2d48)](https://github.com/DasFletchi/Orchard/releases/latest)
 
 </div>
 
@@ -31,7 +31,7 @@ Most desktop Apple Music options on Linux wrap a full Chromium/Electron web app 
 
 ### Key Features
 
-- **Native Qt 6 / QML UI** — Custom blue design system (`QtQuick` + `QtQuick.Shapes`, `Basic` style) with compiled QML bytecode, virtualized grids, and zero Electron/Chromium UI overhead.
+- **Native Qt 6 / QML UI** — Custom dark design system (`QtQuick` + `QtQuick.Shapes`, `Basic` style) with compiled QML bytecode, virtualized grids, and zero Electron/Chromium UI overhead.
 - **Responsive from 1/8-Screen Tiling to Fullscreen** — Adapts seamlessly from compact tiling strips (`< 560 px`), rail + overlay drawers (`560–919 px`), and wide desktop layouts up to **Enjoy Mode** (`Ctrl+E`) with cover-tinted ambient backdrop and large lyrics.
 - **Native Widevine + PipeWire Playback** — In-process C++ Widevine CDM bridge (`libwidevinecdm.so` via `cdm::Host_11` / `ContentDecryptionModule_10`) and ISO-BMFF fMP4 decryptor feeding AAC frames straight into **GStreamer → PipeWire** (`pipewiresink`), with automatic 30s preview fallback if a track isn't licensed.
 - **Time-Synced Lyrics & Endless Stations** — Click-to-seek TTML synced lyrics, Apple's personal stations & Made-for-You mixes, an Up next / Recently played panel (`Ctrl+Q`), band/artist pages with bio and discography, likes and dislikes (stored in the app and sent to Apple Music), and a floating **Mini-Player** (`Ctrl+M`).

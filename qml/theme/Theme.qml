@@ -2,33 +2,30 @@ pragma Singleton
 import QtQuick
 
 QtObject {
-    // Deep navy surfaces and a single azure accent keep the whole shell blue.
-    readonly property color bg: "#071224"
-    readonly property color sidebar: "#0B1B33"
-    readonly property color surface: "#102643"
-    readonly property color surfaceHover: "#163458"
-    readonly property color surfaceActive: "#1B416E"
-    readonly property color border: "#274C7B"
-    readonly property color borderSubtle: "#183657"
-    readonly property color accentSoft: "#122B50"
-    readonly property color accentBorder: "#2B5A94"
+    readonly property color bg: "#0B0C0F"
+    readonly property color sidebar: "#111318"
+    readonly property color surface: "#171A21"
+    readonly property color surfaceHover: "#1F232C"
+    readonly property color surfaceActive: "#252A35"
+    readonly property color border: "#2A303C"
+    readonly property color borderSubtle: "#20242E"
 
-    readonly property color text: "#F3F8FF"
-    // Small metadata stays >= 4.5:1 on surfaceActive.
-    readonly property color textMuted: "#A9C2E6"
-    readonly property color textDim: "#86A9D6"
+    readonly property color text: "#F2F4F8"
+    // Small metadata must stay >= 4.5:1 on surfaceActive (was 2.4:1).
+    readonly property color textMuted: "#A6ADBC"
+    readonly property color textDim: "#8C94A6"
 
-    // Azur for icons/now-playing; the darker fill pairs with white text at 5:1.
-    readonly property color accent: "#4DA3FF"
-    // Light azure text on the active row reaches 5.8:1.
-    readonly property color accentText: "#8CC8FF"
-    readonly property color accentFill: "#1A66D6"
-    readonly property color accentFillHover: "#1457BF"
-    readonly property color success: "#4FD8E8"
-    readonly property color warning: "#9CCBFF"
-    readonly property color danger: "#A9B8FF"
+    // Defaults match the Red preset. Main.qml binds these to the accent
+    // palette selected in Settings, so every component updates at runtime.
+    property color accent: "#FA2D48"
+    property color accentText: "#FF6B7F"
+    property color accentFill: "#C81C34"
+    property color accentFillHover: "#D01F38"
+    readonly property color success: "#34D399"
+    readonly property color warning: "#FBBF24"
+    readonly property color danger: "#F87171"
 
-    readonly property color focusRing: "#5BB3FF"
+    property color focusRing: "#FA2D48"
     readonly property color focusRingOnAccent: "#FFFFFF"
 
     readonly property string fontSans: Qt.application.font.family

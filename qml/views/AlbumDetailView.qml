@@ -12,15 +12,18 @@ Item {
     readonly property bool narrow: width < 540
     readonly property bool loading: collection.loading === true && collection.error !== true
 
-    // Blue ambient glow behind the album header.
+    // Ambient tint from the album's dominant cover color, behind the header.
     Rectangle {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         height: Math.min(320, parent.height * 0.55)
-        opacity: (root.collection.title || "") !== "" ? 0.20 : 0.0
+        opacity: (collection.bgColor || "") !== "" ? 0.16 : 0.0
         gradient: Gradient {
-            GradientStop { position: 0.0; color: Theme.accent }
+            GradientStop {
+                position: 0.0
+                color: (collection.bgColor || "") !== "" ? collection.bgColor : Theme.bg
+            }
             GradientStop { position: 1.0; color: Theme.bg }
         }
     }

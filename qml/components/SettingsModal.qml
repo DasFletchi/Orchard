@@ -11,7 +11,7 @@ Rectangle {
     // path, so it opens right away instead of the dead "Anmelden" button.
     property bool advancedOpen: !app.authHelperAvailable
 
-    color: "#B305142B"
+    color: "#AA000000"
     anchors.fill: parent
     z: 50
     focus: visible
@@ -32,9 +32,9 @@ Rectangle {
         width: 38
         height: 20
         radius: 10
-        color: toggle.checked ? Theme.accentFill : Theme.surface
+        color: toggle.checked ? Theme.success : Theme.surface
         border.width: 1
-        border.color: toggle.checked ? Theme.accent : Theme.border
+        border.color: toggle.checked ? Theme.success : Theme.border
         activeFocusOnTab: true
 
         Rectangle {
@@ -43,7 +43,7 @@ Rectangle {
             radius: 7
             y: 2
             x: toggle.checked ? 21 : 3
-            color: toggle.checked ? Theme.text : Theme.textMuted
+            color: toggle.checked ? Theme.bg : Theme.textMuted
             Behavior on x {
                 enabled: !app.reduceMotion
                 NumberAnimation { duration: 120 }
@@ -54,7 +54,7 @@ Rectangle {
                 height: 9
                 visible: toggle.checked
                 strokeW: 3.2
-                iconColor: Theme.accentFill
+                iconColor: Theme.success
                 pathData: Icons.iconCheck
             }
         }
@@ -120,6 +120,75 @@ Rectangle {
                         iconPath: Icons.iconClose
                         accessibleName: "Close settings"
                         onClicked: root.closeRequested()
+                    }
+                }
+
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.borderSubtle }
+
+                // Accent Color
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 7
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Accent color"
+                            color: Theme.textMuted
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                        Text {
+                            text: {
+                                const presets = app.accentPresets || []
+                                for (let i = 0; i < presets.length; ++i) {
+                                    if (presets[i].id === app.accentPreset) return presets[i].name
+                                }
+                                return ""
+                            }
+                            color: Theme.text
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Repeater {
+                            model: app.accentPresets
+                            delegate: Rectangle {
+                                id: swatch
+                                readonly property bool selected: app.accentPreset === modelData.id
+                                width: 30
+                                height: 30
+                                radius: 15
+                                color: modelData.accent
+                                border.width: selected ? 2 : 1
+                                border.color: selected ? Theme.text : Theme.border
+                                activeFocusOnTab: true
+                                Accessible.role: Accessible.Button
+                                Accessible.name: modelData.name + " accent"
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: app.accentPreset = modelData.id
+                                }
+                                Keys.onPressed: (event) => {
+                                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                                            || event.key === Qt.Key_Space) {
+                                        app.accentPreset = modelData.id
+                                        event.accepted = true
+                                    }
+                                }
+                                FocusRing { target: swatch; targetRadius: swatch.radius }
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
                     }
                 }
 

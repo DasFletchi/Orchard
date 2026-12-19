@@ -1,15 +1,15 @@
 import QtQuick
 import "../theme"
 
-/// Rounded blue tile that anchors a heading, section or callout with an icon.
+/// Rounded dark tile that anchors a heading, section or callout with an icon.
 Rectangle {
     id: root
     property string iconPath: ""
     property int size: 34
     property int iconSize: Math.round(size * 0.5)
     property color iconColor: Theme.accentText
-    property color fillColor: Theme.accentSoft
-    property color borderColor: Theme.accentBorder
+    property color fillColor: Theme.surfaceActive
+    property color borderColor: Theme.border
 
     width: size
     height: size

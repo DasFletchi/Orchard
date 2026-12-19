@@ -8,6 +8,7 @@ Rectangle {
     property string activeNav: "library"
     property bool compactRail: false
 
+    signal homeClicked()
     signal navSelected(string navId)
     signal playlistOpened(var collection)
     signal settingsClicked()
@@ -89,10 +90,14 @@ Rectangle {
 
         // Official Apple Music wordmark (or Apple mark on narrow rail)
         Item {
+            id: homeLogo
             Layout.fillWidth: true
             Layout.leftMargin: root.compactRail ? 0 : 8
             Layout.topMargin: 2
             height: 24
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: "Go to home"
 
             Image {
                 visible: !root.compactRail
@@ -114,6 +119,19 @@ Rectangle {
                 sourceSize: Qt.size(32, 38)
                 smooth: true
             }
+
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.homeClicked()
+            }
+            Keys.onPressed: (event) => {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                    root.homeClicked()
+                    event.accepted = true
+                }
+            }
+            FocusRing { target: homeLogo; targetRadius: Theme.radiusSm }
         }
 
         // Core Navigation

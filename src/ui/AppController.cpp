@@ -9,6 +9,7 @@
 #include <QSettings>
 #include <QRegularExpression>
 #include <QTimer>
+#include <QVector>
 
 #include <algorithm>
 
@@ -91,6 +92,40 @@ QVariantMap collectionToMap(const CollectionItem& c) {
   };
 }
 
+struct AccentStyle {
+  const char* id;
+  const char* name;
+  const char* accent;
+  const char* accentText;
+  const char* accentFill;
+  const char* accentFillHover;
+  const char* focusRing;
+};
+
+const QVector<AccentStyle>& accentStyles() {
+  // Each pair keeps white text on the filled buttons >= 4.5:1 and the lighter
+  // text tone >= 4.5:1 on surfaceActive.
+  static const QVector<AccentStyle> styles = {
+      {"red", "Red", "#FA2D48", "#FF6B7F", "#C81C34", "#D01F38", "#FA2D48"},
+      {"orange", "Orange", "#FF8A3D", "#FFB27D", "#B84E0D", "#C25712", "#FF8A3D"},
+      {"amber", "Amber", "#F5B83D", "#FFD479", "#8C5905", "#9A6206", "#F5B83D"},
+      {"green", "Green", "#34D399", "#6EE7B7", "#0B6A4A", "#0C7552", "#34D399"},
+      {"teal", "Teal", "#2DD4BF", "#5EEAD4", "#0D6B64", "#0F766E", "#2DD4BF"},
+      {"blue", "Blue", "#4DA3FF", "#8CC8FF", "#1A66D6", "#1457BF", "#4DA3FF"},
+      {"purple", "Purple", "#A78BFA", "#C4B5FD", "#6544D8", "#7353E5", "#A78BFA"},
+      {"pink", "Pink", "#F472B6", "#F9A8D4", "#B82D6E", "#CC347C", "#F472B6"},
+  };
+  return styles;
+}
+
+const AccentStyle& accentStyleFor(const QString& id) {
+  const auto& styles = accentStyles();
+  for (const auto& style : styles) {
+    if (id == QLatin1String(style.id)) return style;
+  }
+  return styles.first();
+}
+
 bool desktopPrefersReducedMotion() {
   // KDE stores 0 when the user disabled animations system-wide.
   QSettings settings(QDir::homePath() + QStringLiteral("/.config/kdeglobals"),
@@ -147,6 +182,15 @@ AppController::AppController(QObject* parent)
     }
     if (cfg.contains(QStringLiteral("licenseVariant"))) {
       player_->setLicenseVariantHint(cfg.value(QStringLiteral("licenseVariant")).toInt(-1));
+    }
+    if (cfg.contains(QStringLiteral("accentPreset"))) {
+      const QString preset = cfg.value(QStringLiteral("accentPreset")).toString();
+      for (const auto& style : accentStyles()) {
+        if (preset == QLatin1String(style.id)) {
+          accentPreset_ = preset;
+          break;
+        }
+      }
     }
   }
 
@@ -361,18 +405,32 @@ AppController::AppController(QObject* parent)
 
   connect(api_, &AppleMusicClient::collectionDetailLoaded, this,
           [this](const CollectionItem& col) {
+            const QVariantMap resolved = collectionToMap(col);
             const QString requestedId =
                 activeCollection_.value(QStringLiteral("id")).toString();
             // A slow earlier request must not replace the album opened later,
             // and nothing may repopulate the page after sign-out cleared it.
-            if (requestedId.isEmpty() || requestedId != col.id) return;
-            ++collectionLoadEpoch_;
-            activeCollection_ = collectionToMap(col);
-            emit activeCollectionChanged();
-
+            if (!requestedId.isEmpty() && requestedId == col.id) {
+              ++collectionLoadEpoch_;
+              activeCollection_ = resolved;
+              emit activeCollectionChanged();
+            }
+            if (!pendingPlayCollectionId_.isEmpty() && pendingPlayCollectionId_ == col.id) {
+              const bool shuffle = pendingPlayCollectionShuffle_;
+              cancelPendingCollectionPlay();
+              if (resolved.value(QStringLiteral("tracks")).toList().isEmpty()) {
+                showStatus(QStringLiteral("No playable tracks in that collection."));
+                return;
+              }
+              playCollection(resolved, shuffle);
+            }
           });
 
   connect(api_, &AppleMusicClient::collectionDetailFailed, this, [this](const QString& id) {
+    if (!pendingPlayCollectionId_.isEmpty() && pendingPlayCollectionId_ == id) {
+      cancelPendingCollectionPlay();
+      showStatus(QStringLiteral("Could not load that collection."));
+    }
     if (activeCollection_.value(QStringLiteral("id")).toString() != id) return;
     ++collectionLoadEpoch_;
     // A cached copy was already delivered; keep showing it.
@@ -554,6 +612,7 @@ AppController::~AppController() {
           : customDiscordId;
   cfg[QStringLiteral("vinylEnabled")] = vinylEnabled_;
   cfg[QStringLiteral("vinylDiscSize")] = vinylSize_;
+  cfg[QStringLiteral("accentPreset")] = accentPreset_;
   cfg[QStringLiteral("licenseVariant")] = player_->licenseVariantHint();
   cache_->put(QStringLiteral("settings:app"),
               QString::fromUtf8(QJsonDocument(cfg).toJson(QJsonDocument::Compact)));
@@ -594,6 +653,38 @@ QString AppController::discordClientId() const {
   return (id == QLatin1String(DiscordRpc::kDefaultClientId)) ? QString() : id;
 }
 QString AppController::discordStatus() const { return discord_->statusText(); }
+
+QVariantList AppController::accentPresets() const {
+  QVariantList out;
+  for (const auto& style : accentStyles()) {
+    out.push_back(QVariantMap{
+        {QStringLiteral("id"), QString::fromLatin1(style.id)},
+        {QStringLiteral("name"), QString::fromLatin1(style.name)},
+        {QStringLiteral("accent"), QString::fromLatin1(style.accent)},
+    });
+  }
+  return out;
+}
+
+QColor AppController::accent() const {
+  return QColor(QString::fromLatin1(accentStyleFor(accentPreset_).accent));
+}
+
+QColor AppController::accentText() const {
+  return QColor(QString::fromLatin1(accentStyleFor(accentPreset_).accentText));
+}
+
+QColor AppController::accentFill() const {
+  return QColor(QString::fromLatin1(accentStyleFor(accentPreset_).accentFill));
+}
+
+QColor AppController::accentFillHover() const {
+  return QColor(QString::fromLatin1(accentStyleFor(accentPreset_).accentFillHover));
+}
+
+QColor AppController::focusRing() const {
+  return QColor(QString::fromLatin1(accentStyleFor(accentPreset_).focusRing));
+}
 
 void AppController::setVolume(double v) {
   player_->setVolume(v);
@@ -650,6 +741,19 @@ void AppController::setVinylSize(int px) {
   if (vinylSize_ == clamped) return;
   vinylSize_ = clamped;
   emit vinylConfigChanged();
+}
+
+void AppController::setAccentPreset(const QString& preset) {
+  QString canonical;
+  for (const auto& style : accentStyles()) {
+    if (preset == QLatin1String(style.id)) {
+      canonical = QString::fromLatin1(style.id);
+      break;
+    }
+  }
+  if (canonical.isEmpty() || canonical == accentPreset_) return;
+  accentPreset_ = canonical;
+  emit accentChanged();
 }
 
 void AppController::bootstrap() {
@@ -735,6 +839,7 @@ void AppController::clearAccountState() {
 
   activeCollection_.clear();
   ++collectionLoadEpoch_;
+  cancelPendingCollectionPlay();
   emit activeCollectionChanged();
 
   queue_.clear();
@@ -924,6 +1029,7 @@ void AppController::playStation(const QVariantMap& station) {
   const QString id = station.value(QStringLiteral("id")).toString();
   if (id.isEmpty()) return;
 
+  cancelPendingCollectionPlay();
   player_->stop();
   clearPlaybackState();
   activeStationId_ = id;
@@ -955,7 +1061,15 @@ void AppController::endStation() {
   emit stationChanged();
 }
 
+void AppController::cancelPendingCollectionPlay() {
+  pendingPlayCollectionId_.clear();
+  pendingPlayCollectionShuffle_ = false;
+  ++playCollectionEpoch_;
+}
+
 void AppController::openCollection(const QString& id, bool isPlaylist, bool isLibrary) {
+  // An explicit open replaces a pending card-start request.
+  cancelPendingCollectionPlay();
   // Drop the previous album immediately; otherwise the detail page keeps
   // showing the old track list until the new request lands. Retrying after a
   // failure also resets the error state.
@@ -1154,13 +1268,34 @@ void AppController::prefetchTrack(const QVariantMap& track) {
 
 void AppController::playCollection(const QVariantMap& collection, bool shuffle) {
   const QVariantList tracks = collection.value(QStringLiteral("tracks")).toList();
-  if (tracks.isEmpty()) return;
-  setShuffleMode(shuffle);
-  int startIdx = 0;
-  if (shuffle && tracks.size() > 1) {
-    startIdx = QRandomGenerator::global()->bounded(tracks.size());
+  cancelPendingCollectionPlay();
+  if (!tracks.isEmpty()) {
+    setShuffleMode(shuffle);
+    int startIdx = 0;
+    if (shuffle && tracks.size() > 1) {
+      startIdx = QRandomGenerator::global()->bounded(tracks.size());
+    }
+    playTrackFromList(tracks, startIdx);
+    return;
   }
-  playTrackFromList(tracks, startIdx);
+
+  // Library cards and search results carry metadata only. Fetch the track list
+  // first, then start playback as soon as it arrives.
+  const QString id = collection.value(QStringLiteral("id")).toString();
+  if (id.isEmpty()) return;
+  const bool isPlaylist = collection.value(QStringLiteral("isPlaylist")).toBool();
+  const bool isLibrary = collection.value(QStringLiteral("isLibrary")).toBool();
+  pendingPlayCollectionId_ = id;
+  pendingPlayCollectionShuffle_ = shuffle;
+  const quint64 epoch = playCollectionEpoch_;
+  showStatus(QStringLiteral("Loading \"%1\"…")
+                 .arg(collection.value(QStringLiteral("title")).toString()));
+  QTimer::singleShot(12000, this, [this, id, epoch]() {
+    if (epoch != playCollectionEpoch_ || pendingPlayCollectionId_ != id) return;
+    cancelPendingCollectionPlay();
+    showStatus(QStringLiteral("Could not load that collection."));
+  });
+  api_->fetchCollectionDetail(id, isPlaylist, isLibrary);
 }
 
 void AppController::addToQueue(const QVariantMap& track) {
@@ -1401,6 +1536,7 @@ void AppController::clearPlaybackState() {
 
 void AppController::startQueueIndex(int idx) {
   if (idx < 0 || idx >= queue_.size()) return;
+  cancelPendingCollectionPlay();
   const quint64 playGeneration = ++playGeneration_;
   queueIndex_ = idx;
   currentTrack_ = queue_.at(idx).toMap();

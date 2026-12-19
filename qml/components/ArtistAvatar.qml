@@ -3,11 +3,12 @@ import "../theme"
 
 /// Round artist portrait. The art provider cuts the image into a circle, so
 /// the transparent corners come from the provider and need no shader or
-/// Canvas workaround. Without artwork the person glyph shows instead of an
+/// Canvas workaround. Without artwork a glyph or initial shows instead of an
 /// album cover.
 Item {
     id: root
     property string source: ""
+    property string fallbackText: ""
 
     Rectangle {
         anchors.fill: parent
@@ -33,11 +34,22 @@ Item {
 
     VectorIcon {
         anchors.centerIn: parent
-        visible: portrait.status !== Image.Ready
+        visible: portrait.status !== Image.Ready && root.fallbackText === ""
         width: Math.min(parent.width, parent.height) * 0.38
         height: width
         iconColor: Theme.textDim
         pathData: Icons.iconUser
+    }
+
+    Text {
+        anchors.centerIn: parent
+        visible: portrait.status !== Image.Ready && root.fallbackText !== ""
+        text: root.fallbackText
+        color: Theme.textMuted
+        font.pixelSize: Math.min(parent.width, parent.height) * 0.36
+        font.weight: Font.DemiBold
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
     }
 
     // Hairline ring above the image, same radius as the base circle.

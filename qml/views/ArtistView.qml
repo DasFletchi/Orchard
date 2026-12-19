@@ -17,6 +17,7 @@ Item {
     readonly property bool loading: profile.loading === true
     readonly property bool failed: profile.error === true
     readonly property bool wide: width >= 880
+    readonly property string tint: profile.bgColor || ""
     readonly property var topSongs: chartSongs.length > 0 ? chartSongs.slice(0, 10)
                                                          : songs.slice(0, 10)
 
@@ -216,16 +217,20 @@ Item {
         FocusRing { target: albumRow; targetRadius: albumRow.radius }
     }
 
-    // Blue light behind the portrait. It fades into the page, so the
+    // Cover-tinted light behind the portrait. It fades into the page, so the
     // round portrait and the name stay the only loud elements.
     Rectangle {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         height: Math.min(520, parent.height * 0.74)
-        opacity: 0.20
+        opacity: root.tint !== "" ? 0.22 : 0.0
+        Behavior on opacity { NumberAnimation { duration: 400 } }
         gradient: Gradient {
-            GradientStop { position: 0.0; color: Theme.accent }
+            GradientStop {
+                position: 0.0
+                color: root.tint !== "" ? root.tint : Theme.bg
+            }
             GradientStop { position: 1.0; color: Theme.bg }
         }
     }
@@ -261,8 +266,8 @@ Item {
                         width: root.avatarSize + 26
                         height: width
                         radius: width / 2
-                        color: Theme.accent
-                        opacity: 0.18
+                        color: root.tint !== "" ? root.tint : Theme.surface
+                        opacity: 0.24
                     }
 
                     ArtistAvatar {

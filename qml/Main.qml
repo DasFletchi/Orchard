@@ -7,6 +7,12 @@ import "views"
 
 Window {
     id: win
+    // Theme is a singleton, so bind the selected accent palette once here.
+    Binding { target: Theme; property: "accent"; value: app.accent }
+    Binding { target: Theme; property: "accentText"; value: app.accentText }
+    Binding { target: Theme; property: "accentFill"; value: app.accentFill }
+    Binding { target: Theme; property: "accentFillHover"; value: app.accentFillHover }
+    Binding { target: Theme; property: "focusRing"; value: app.focusRing }
     width: 1120
     height: 740
     minimumWidth: 420
@@ -96,6 +102,12 @@ Window {
     onClosing: (close) => {
         close.accepted = true
         Qt.quit()
+    }
+
+    function goHome() {
+        navHistory = []
+        currentPage = "library"
+        enjoyMode = false
     }
 
     function navigateTo(page) {
@@ -234,12 +246,15 @@ Window {
             clip: true
             z: 1
 
-            // Blue ambient glow under the page content while a track plays.
+            // Ambient tint from the current cover, under the page content.
             Rectangle {
                 anchors.fill: parent
-                opacity: app.hasActiveTrack ? 0.22 : 0.0
+                opacity: app.hasActiveTrack && (app.currentTrack.bgColor || "") !== "" ? 0.10 : 0.0
                 gradient: Gradient {
-                    GradientStop { position: 0.0; color: Theme.accent }
+                    GradientStop {
+                        position: 0.0
+                        color: (app.currentTrack.bgColor || "") !== "" ? app.currentTrack.bgColor : Theme.bg
+                    }
                     GradientStop { position: 0.88; color: Theme.bg }
                 }
                 Behavior on opacity { NumberAnimation { duration: 400 } }
@@ -265,6 +280,7 @@ Window {
                         }
                         return win.currentPage === "category" ? "discover" : win.currentPage
                     }
+                    onHomeClicked: win.goHome()
                     onNavSelected: (navId) => win.navigateTo(navId)
                     onPlaylistOpened: (col) => win.openCollectionItem(col)
                     onSettingsClicked: win.settingsOpen = true
@@ -519,7 +535,7 @@ Window {
                             emptyText: app.signedIn ? "Nothing in your library yet." : ""
                             onRetryRequested: app.refreshAll()
                             onCollectionOpened: (c) => win.openCollectionItem(c)
-                            onCollectionPlayNow: (c) => win.openCollectionItem(c)
+                            onCollectionPlayNow: (c) => app.playCollection(c, false)
                             onLoginRequested: win.startSignIn()
                         }
 
@@ -594,7 +610,7 @@ Window {
                                 item.emptyText = "No playlists in this category."
                                 item.retryRequested.connect(function() { app.openCategory(app.activeCategory) })
                                 item.collectionOpened.connect(function(c) { win.openCollectionItem(c) })
-                                item.collectionPlayNow.connect(function(c) { win.openCollectionItem(c) })
+                                item.collectionPlayNow.connect(function(c) { app.playCollection(c, false) })
                             }
                         }
 
@@ -610,7 +626,7 @@ Window {
                             source: "views/SearchView.qml"
                             onLoaded: {
                                 item.collectionOpened.connect(function(c) { win.openCollectionItem(c) })
-                                item.collectionPlayNow.connect(function(c) { win.openCollectionItem(c) })
+                                item.collectionPlayNow.connect(function(c) { app.playCollection(c, false) })
                                 item.artistOpened.connect(function(name) { win.openArtist(name) })
                             }
                         }
@@ -853,9 +869,9 @@ Window {
                     anchors.fill: parent
                     visible: vinylDisc.status !== Image.Ready
                     radius: width / 2
-                    color: "#0E213D"
+                    color: "#16171C"
                     border.width: Math.max(1, Math.round(width * 0.007))
-                    border.color: "#334DA3FF"
+                    border.color: "#33FFFFFF"
                 }
 
                 Image {
@@ -911,7 +927,7 @@ Window {
                 radius: Theme.radiusMd
                 color: Theme.surfaceActive
                 border.width: 1
-                border.color: Theme.accentBorder
+                border.color: Theme.border
                 z: 40
 
                 TextMetrics {

@@ -8,6 +8,7 @@ Rectangle {
     signal closeRequested()
 
     readonly property bool stacked: width < 760
+    readonly property string trackBg: app.currentTrack.bgColor || ""
     // The cover is the stage. It grows with both axes but never eats the
     // lyrics column, and it is centred in its half instead of hugging the
     // left edge.
@@ -28,31 +29,21 @@ Rectangle {
         id: qualityBadge
         property string label: app.qualityLabel
         visible: app.hasActiveTrack && label !== ""
-        implicitWidth: qualityRow.implicitWidth + 14
+        implicitWidth: qualityText.implicitWidth + 12
         implicitHeight: 20
         Layout.preferredHeight: 20
         radius: 5
-        color: Theme.accentSoft
+        color: Theme.surface
         border.width: 1
-        border.color: Theme.accentBorder
-        RowLayout {
-            id: qualityRow
+        border.color: Theme.borderSubtle
+        Text {
+            id: qualityText
             anchors.centerIn: parent
-            spacing: 4
-            VectorIcon {
-                width: 11
-                height: 11
-                iconColor: Theme.accent
-                pathData: Icons.iconSparkle
-            }
-            Text {
-                id: qualityText
-                text: qualityBadge.label
-                color: Theme.accentText
-                font.pixelSize: 11
-                font.weight: Font.Medium
-                font.features: ({ "tnum": 1 })
-            }
+            text: qualityBadge.label
+            color: Theme.textDim
+            font.pixelSize: 11
+            font.weight: Font.Medium
+            font.features: ({ "tnum": 1 })
         }
     }
 
@@ -133,12 +124,16 @@ Rectangle {
         }
     }
 
-    // Subtle blue stage gradient (0% CPU)
+    // Subtle GPU gradient tinted by Apple's dominant cover color (0% CPU)
     Rectangle {
         anchors.fill: parent
-        opacity: 0.24
+        opacity: root.trackBg !== "" ? 0.24 : 0.08
+        Behavior on opacity {
+            enabled: !app.reduceMotion
+            NumberAnimation { duration: 400 }
+        }
         gradient: Gradient {
-            GradientStop { position: 0.0; color: Theme.accent }
+            GradientStop { position: 0.0; color: root.trackBg !== "" ? root.trackBg : Theme.accent }
             GradientStop { position: 0.72; color: Theme.bg }
         }
     }

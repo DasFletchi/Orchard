@@ -34,17 +34,20 @@ Rectangle {
     height: compactMode ? 66 : 74
     color: Theme.sidebar
 
-    // Blue ambience behind the left half of the player. The tint is
+    // Artwork-tinted ambience behind the left half of the player. The tint is
     // decorative and sits under the controls, so contrast stays intact.
     Rectangle {
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: Math.min(340, parent.width * 0.42)
-        opacity: app.hasActiveTrack ? 0.20 : 0.0
+        opacity: app.hasActiveTrack && (app.currentTrack.bgColor || "") !== "" ? 0.18 : 0.0
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: Theme.accent }
+            GradientStop {
+                position: 0.0
+                color: (app.currentTrack.bgColor || "") !== "" ? app.currentTrack.bgColor : Theme.bg
+            }
             GradientStop { position: 1.0; color: Theme.sidebar }
         }
         Behavior on opacity { NumberAnimation { duration: 400 } }
@@ -143,29 +146,19 @@ Rectangle {
                 Rectangle {
                     visible: app.hasActiveTrack && root.width >= 900
                     Layout.preferredHeight: 18
-                    Layout.preferredWidth: qualRow.implicitWidth + 14
+                    Layout.preferredWidth: qualText.implicitWidth + 14
                     Layout.alignment: Qt.AlignLeft
                     radius: 4
-                    color: Theme.accentSoft
+                    color: Theme.surface
                     border.width: 1
-                    border.color: Theme.accentBorder
-                    RowLayout {
-                        id: qualRow
+                    border.color: Theme.borderSubtle
+                    Text {
+                        id: qualText
                         anchors.centerIn: parent
-                        spacing: 4
-                        VectorIcon {
-                            width: 10
-                            height: 10
-                            iconColor: Theme.accent
-                            pathData: Icons.iconSparkle
-                        }
-                        Text {
-                            id: qualText
-                            text: app.qualityLabel
-                            color: Theme.accentText
-                            font.pixelSize: 10
-                            font.weight: Font.Medium
-                        }
+                        text: app.qualityLabel
+                        color: Theme.textDim
+                        font.pixelSize: 10
+                        font.weight: Font.Medium
                     }
                 }
             }

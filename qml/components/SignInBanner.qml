@@ -14,7 +14,7 @@ Rectangle {
     radius: Theme.radiusMd
     color: Theme.surface
     border.width: 1
-    border.color: Theme.accentBorder
+    border.color: Theme.border
 
     RowLayout {
         id: bannerRow

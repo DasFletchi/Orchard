@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -95,6 +96,13 @@ class AppController final : public QObject {
   Q_PROPERTY(QString discordStatus READ discordStatus NOTIFY discordConfigChanged)
   Q_PROPERTY(bool vinylEnabled READ vinylEnabled WRITE setVinylEnabled NOTIFY vinylConfigChanged)
   Q_PROPERTY(int vinylSize READ vinylSize WRITE setVinylSize NOTIFY vinylConfigChanged)
+  Q_PROPERTY(QString accentPreset READ accentPreset WRITE setAccentPreset NOTIFY accentChanged)
+  Q_PROPERTY(QVariantList accentPresets READ accentPresets CONSTANT)
+  Q_PROPERTY(QColor accent READ accent NOTIFY accentChanged)
+  Q_PROPERTY(QColor accentText READ accentText NOTIFY accentChanged)
+  Q_PROPERTY(QColor accentFill READ accentFill NOTIFY accentChanged)
+  Q_PROPERTY(QColor accentFillHover READ accentFillHover NOTIFY accentChanged)
+  Q_PROPERTY(QColor focusRing READ focusRing NOTIFY accentChanged)
 
  public:
   explicit AppController(QObject* parent = nullptr);
@@ -170,6 +178,13 @@ class AppController final : public QObject {
   QString discordStatus() const;
   bool vinylEnabled() const { return vinylEnabled_; }
   int vinylSize() const { return vinylSize_; }
+  QString accentPreset() const { return accentPreset_; }
+  QVariantList accentPresets() const;
+  QColor accent() const;
+  QColor accentText() const;
+  QColor accentFill() const;
+  QColor accentFillHover() const;
+  QColor focusRing() const;
 
   void setVolume(double v);
   void setBassBoost(double v);
@@ -180,6 +195,7 @@ class AppController final : public QObject {
   void setDiscordClientId(const QString& id);
   void setVinylEnabled(bool enabled);
   void setVinylSize(int px);
+  void setAccentPreset(const QString& preset);
 
  public slots:
   void bootstrap();
@@ -260,6 +276,7 @@ class AppController final : public QObject {
   void statusMessageChanged();
   void discordConfigChanged();
   void vinylConfigChanged();
+  void accentChanged();
   void raiseRequested();
   void quitRequested();
 
@@ -282,6 +299,7 @@ class AppController final : public QObject {
   void mergeLocalSearchHits();
   void noteLibraryResponse(const QString& key, bool ok = true);
   void clearAccountState();
+  void cancelPendingCollectionPlay();
   void restartLoadedTrack();
   void clearPlaybackState();
   void updateActiveLyric(qint64 posMs);
@@ -368,6 +386,10 @@ class AppController final : public QObject {
   QString statusMessage_;
   bool vinylEnabled_ = true;
   int vinylSize_ = 104;
+  QString accentPreset_ = QStringLiteral("red");
+  QString pendingPlayCollectionId_;
+  bool pendingPlayCollectionShuffle_ = false;
+  quint64 playCollectionEpoch_ = 0;
 };
 
 }  // namespace orchard

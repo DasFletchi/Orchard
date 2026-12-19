@@ -13,20 +13,20 @@ Rectangle {
     radius: Theme.radiusMd
     color: cardPalette.bottom
     border.width: 1
-    border.color: cardHover.hovered ? Theme.accent : Theme.accentBorder
+    border.color: cardHover.hovered ? Theme.textMuted : Theme.borderSubtle
     activeFocusOnTab: true
     clip: true
 
-    // Eight blue gradients keep every category distinct inside one palette.
+    // Eight dark gradients keep every category distinct inside one palette.
     readonly property var palettes: [
-        { top: "#1F6FE5", bottom: "#0B2A5B" },
-        { top: "#1757B5", bottom: "#081F45" },
-        { top: "#2A7FE8", bottom: "#0C2D63" },
-        { top: "#1B64C8", bottom: "#0A224C" },
-        { top: "#236FCB", bottom: "#0A274F" },
-        { top: "#2058A8", bottom: "#081B3C" },
-        { top: "#1A78CB", bottom: "#092744" },
-        { top: "#2B4F9E", bottom: "#0A1B42" }
+        { top: "#7A1626", bottom: "#2A0B10" },
+        { top: "#123C63", bottom: "#0B1A2A" },
+        { top: "#3B2A68", bottom: "#171026" },
+        { top: "#1D4A3A", bottom: "#0C2019" },
+        { top: "#5C3A12", bottom: "#241708" },
+        { top: "#4A1D4E", bottom: "#1C0A1E" },
+        { top: "#2A3A12", bottom: "#121A08" },
+        { top: "#4A2020", bottom: "#1B0B0B" }
     ]
     readonly property var cardIcons: [
         Icons.iconSparkle,
@@ -92,7 +92,7 @@ Rectangle {
             Text {
                 Layout.fillWidth: true
                 text: root.category.name || ""
-                color: "#F7FBFF"
+                color: "#F7F7FA"
                 font.pixelSize: 17
                 font.weight: Font.Bold
                 elide: Text.ElideRight
@@ -101,7 +101,7 @@ Rectangle {
             Text {
                 Layout.fillWidth: true
                 text: "Category"
-                color: "#D5E8FF"
+                color: "#D9D2D8"
                 font.pixelSize: 10
                 font.weight: Font.Medium
             }
