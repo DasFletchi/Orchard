@@ -35,11 +35,6 @@ Item {
             width: list.width
             height: 52
             spacing: 12
-            IconBadge {
-                size: 36
-                iconSize: 18
-                iconPath: Icons.iconSongs
-            }
             Text {
                 Layout.fillWidth: true
                 text: "Songs in your Library"
@@ -82,20 +77,10 @@ Item {
         visible: root.songs.length === 0 && (app.libraryLoading || app.songsLoading)
                  && !app.libraryError && !app.songsError
 
-        RowLayout {
-            width: parent.width
-            spacing: 6
-            VectorIcon {
-                width: 13
-                height: 13
-                iconColor: Theme.textMuted
-                pathData: Icons.iconRefresh
-            }
-            Text {
-                text: "Loading songs…"
-                color: Theme.textMuted
-                font.pixelSize: 13
-            }
+        Text {
+            text: "Loading songs…"
+            color: Theme.textMuted
+            font.pixelSize: 13
         }
 
         Repeater {
@@ -122,14 +107,6 @@ Item {
         spacing: 12
         visible: root.songs.length === 0 && (app.libraryError || app.songsError)
 
-        IconBadge {
-            Layout.alignment: Qt.AlignHCenter
-            size: 40
-            iconSize: 20
-            iconPath: Icons.iconAlert
-            iconColor: Theme.warning
-        }
-
         Text {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
@@ -154,12 +131,6 @@ Item {
                 id: retryRow
                 anchors.centerIn: parent
                 spacing: 6
-                VectorIcon {
-                    width: 13
-                    height: 13
-                    iconColor: Theme.accentText
-                    pathData: Icons.iconRefresh
-                }
                 Text {
                     id: retryTxt
                     text: "Retry"
@@ -190,13 +161,6 @@ Item {
         spacing: 12
         visible: root.songs.length === 0 && !app.libraryLoading && !app.songsLoading
                  && !app.libraryError && !app.songsError
-
-        IconBadge {
-            Layout.alignment: Qt.AlignHCenter
-            size: 40
-            iconSize: 20
-            iconPath: app.signedIn ? Icons.iconSongs : Icons.iconLogin
-        }
 
         Text {
             Layout.fillWidth: true

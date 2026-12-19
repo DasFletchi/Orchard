@@ -20,7 +20,6 @@
         <file>components/CoverArt.qml</file>
         <file>components/FocusRing.qml</file>
         <file>components/HoverWarm.qml</file>
-        <file>components/IconBadge.qml</file>
         <file>components/IconButton.qml</file>
         <file>components/ListeningPanel.qml</file>
         <file>components/LyricsPanel.qml</file>

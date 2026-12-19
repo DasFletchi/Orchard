@@ -38,18 +38,11 @@ Rectangle {
         }
     }
 
-    // Minimal crisp fallback tile while artwork loads
+    // Minimal plain fallback tile while artwork loads.
     Rectangle {
         anchors.fill: parent
         visible: img.status !== Image.Ready
         color: Theme.surface
-        VectorIcon {
-            anchors.centerIn: parent
-            width: Math.min(parent.width, parent.height) * 0.36
-            height: width
-            iconColor: Theme.textDim
-            pathData: Icons.iconSongs
-        }
     }
 
     HoverHandler {

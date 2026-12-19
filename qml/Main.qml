@@ -334,16 +334,9 @@ Window {
 
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: 9
+                                    anchors.leftMargin: 10
                                     anchors.rightMargin: 8
                                     spacing: 6
-
-                                    VectorIcon {
-                                        width: 13
-                                        height: 13
-                                        iconColor: Theme.textDim
-                                        pathData: Icons.iconSearch
-                                    }
 
                                     TextInput {
                                         id: searchBox
@@ -456,10 +449,10 @@ Window {
 
                             Repeater {
                                 model: [
-                                    { id: "library", label: "Library", icon: Icons.iconLibrary },
-                                    { id: "songs", label: "Songs", icon: Icons.iconSongs },
-                                    { id: "liked", label: "Liked", icon: Icons.iconHeart },
-                                    { id: "discover", label: "Discover", icon: Icons.iconDiscover }
+                                    { id: "library", label: "Library" },
+                                    { id: "songs", label: "Songs" },
+                                    { id: "liked", label: "Liked" },
+                                    { id: "discover", label: "Discover" }
                                 ]
                                 delegate: Rectangle {
                                     id: tabItem
@@ -469,21 +462,12 @@ Window {
                                     readonly property bool act: win.currentPage === modelData.id
                                     color: act ? Theme.surfaceActive : (tabHover.hovered ? Theme.surfaceHover : "transparent")
                                     activeFocusOnTab: true
-                                    RowLayout {
+                                    Text {
                                         anchors.centerIn: parent
-                                        spacing: 5
-                                        VectorIcon {
-                                            width: 13
-                                            height: 13
-                                            iconColor: act ? Theme.accent : (tabItem.activeFocus ? Theme.text : Theme.textMuted)
-                                            pathData: modelData.icon
-                                        }
-                                        Text {
-                                            text: modelData.label
-                                            color: act || tabItem.activeFocus ? Theme.text : Theme.textMuted
-                                            font.pixelSize: 13
-                                            font.weight: act ? Font.DemiBold : Font.Medium
-                                        }
+                                        text: modelData.label
+                                        color: act || tabItem.activeFocus ? Theme.text : Theme.textMuted
+                                        font.pixelSize: 13
+                                        font.weight: act ? Font.DemiBold : Font.Medium
                                     }
                                     HoverHandler { id: tabHover }
                                     MouseArea {
@@ -601,7 +585,6 @@ Window {
                             source: "views/CollectionGridView.qml"
                             onLoaded: {
                                 item.heading = Qt.binding(function() { return app.activeCategory.name || "Category" })
-                                item.headingIcon = Icons.iconGrid
                                 item.subheading = "Playlists"
                                 item.collections = Qt.binding(function() { return app.categoryPlaylists })
                                 item.loading = Qt.binding(function() { return app.categoryLoading })
@@ -681,12 +664,6 @@ Window {
                                         id: lyrRow
                                         anchors.centerIn: parent
                                         spacing: 6
-                                        VectorIcon {
-                                            width: 13
-                                            height: 13
-                                            iconColor: win.drawerTab === "lyrics" || lyricsTab.activeFocus ? Theme.accent : Theme.textMuted
-                                            pathData: Icons.iconLyrics
-                                        }
                                         Text {
                                             id: lyrHdr
                                             text: "Lyrics"
@@ -720,12 +697,6 @@ Window {
                                         id: queRow
                                         anchors.centerIn: parent
                                         spacing: 6
-                                        VectorIcon {
-                                            width: 13
-                                            height: 13
-                                            iconColor: win.drawerTab === "listening" || listeningTab.activeFocus ? Theme.accent : Theme.textMuted
-                                            pathData: Icons.iconListening
-                                        }
                                         Text {
                                             id: queHdr
                                             text: "Listening"
@@ -803,12 +774,6 @@ Window {
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 7
-                                VectorIcon {
-                                    width: 14
-                                    height: 14
-                                    iconColor: Theme.accent
-                                    pathData: win.drawerTab === "lyrics" ? Icons.iconLyrics : Icons.iconListening
-                                }
                                 Text {
                                     Layout.fillWidth: true
                                     text: win.drawerTab === "lyrics" ? "Lyrics" : "Listening"
@@ -940,14 +905,6 @@ Window {
                     id: toastRow
                     anchors.centerIn: parent
                     spacing: 8
-                    VectorIcon {
-                        Layout.alignment: Qt.AlignTop
-                        Layout.topMargin: 2
-                        width: 15
-                        height: 15
-                        iconColor: Theme.accent
-                        pathData: Icons.iconInfo
-                    }
                     Text {
                         id: toastTxt
                         width: Math.min(toastMetrics.advanceWidth, win.width - 88)

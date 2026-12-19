@@ -16,12 +16,12 @@ Item {
     readonly property var rows: {
         const out = []
         if (root.songs.length > 0) {
-            out.push({ kind: "header", label: "Songs", count: root.songs.length, icon: Icons.iconSongs })
+            out.push({ kind: "header", label: "Songs", count: root.songs.length })
             for (let i = 0; i < root.songs.length; ++i)
                 out.push({ kind: "song", data: root.songs[i], songIndex: i })
         }
         if (root.albums.length > 0) {
-            out.push({ kind: "header", label: "Albums", count: root.albums.length, icon: Icons.iconDisc })
+            out.push({ kind: "header", label: "Albums", count: root.albums.length })
             for (let j = 0; j < root.albums.length; ++j) out.push({ kind: "album", data: root.albums[j] })
         }
         return out
@@ -105,19 +105,6 @@ Item {
                 font.pixelSize: 11
                 font.features: ({ "tnum": 1 })
             }
-
-            Item {
-                Layout.preferredWidth: 16
-                Layout.preferredHeight: 16
-                VectorIcon {
-                    anchors.centerIn: parent
-                    width: 14
-                    height: 14
-                    filled: row.isSong
-                    iconColor: rowHover.hovered || row.activeFocus ? Theme.accent : Theme.textMuted
-                    pathData: row.isSong ? Icons.iconPlay : Icons.iconChevronRight
-                }
-            }
         }
 
         HoverHandler { id: rowHover }
@@ -160,12 +147,6 @@ Item {
                 Layout.fillWidth: true
                 spacing: 12
 
-                IconBadge {
-                    size: 38
-                    iconSize: 19
-                    iconPath: Icons.iconHeart
-                }
-
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 3
@@ -203,13 +184,6 @@ Item {
                     RowLayout {
                         anchors.centerIn: parent
                         spacing: 6
-                        VectorIcon {
-                            width: 12
-                            height: 12
-                            filled: true
-                            iconColor: Theme.text
-                            pathData: Icons.iconPlay
-                        }
                         Text {
                             id: playAllLabel
                             text: "Play"
@@ -238,26 +212,14 @@ Item {
                 }
             }
 
-            RowLayout {
+            Text {
                 Layout.fillWidth: true
                 Layout.topMargin: 8
                 visible: root.rows.length === 0
-                spacing: 8
-                VectorIcon {
-                    Layout.alignment: Qt.AlignTop
-                    Layout.topMargin: 2
-                    width: 15
-                    height: 15
-                    iconColor: Theme.accent
-                    pathData: Icons.iconHeart
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: "Nothing liked yet. Use the heart on a song or an album, and a thumbs-down on what you never want to hear again."
-                    color: Theme.textMuted
-                    font.pixelSize: 13
-                    wrapMode: Text.WordWrap
-                }
+                text: "Nothing liked yet. Use the heart on a song or an album, and a thumbs-down on what you never want to hear again."
+                color: Theme.textMuted
+                font.pixelSize: 13
+                wrapMode: Text.WordWrap
             }
         }
 
@@ -265,27 +227,16 @@ Item {
             width: list.width - 48
             height: modelData.kind === "header" ? 44 : 54
 
-            Row {
+            Text {
                 visible: modelData.kind === "header"
                 anchors.left: parent.left
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 8
-                spacing: 6
-                VectorIcon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 12
-                    height: 12
-                    iconColor: Theme.accent
-                    pathData: modelData.icon || Icons.iconMusic
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: (modelData.label || "") + "  ·  " + (modelData.count || 0)
-                    color: Theme.textDim
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: 1.2
-                }
+                text: (modelData.label || "") + "  ·  " + (modelData.count || 0)
+                color: Theme.textDim
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+                font.letterSpacing: 1.2
             }
 
             LikedRow {

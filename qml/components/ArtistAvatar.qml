@@ -3,8 +3,7 @@ import "../theme"
 
 /// Round artist portrait. The art provider cuts the image into a circle, so
 /// the transparent corners come from the provider and need no shader or
-/// Canvas workaround. Without artwork a glyph or initial shows instead of an
-/// album cover.
+/// Canvas workaround. Without artwork an initial shows instead of an icon.
 Item {
     id: root
     property string source: ""
@@ -32,18 +31,9 @@ Item {
         Behavior on opacity { NumberAnimation { duration: 160 } }
     }
 
-    VectorIcon {
-        anchors.centerIn: parent
-        visible: portrait.status !== Image.Ready && root.fallbackText === ""
-        width: Math.min(parent.width, parent.height) * 0.38
-        height: width
-        iconColor: Theme.textDim
-        pathData: Icons.iconUser
-    }
-
     Text {
         anchors.centerIn: parent
-        visible: portrait.status !== Image.Ready && root.fallbackText !== ""
+        visible: portrait.status !== Image.Ready
         text: root.fallbackText
         color: Theme.textMuted
         font.pixelSize: Math.min(parent.width, parent.height) * 0.36

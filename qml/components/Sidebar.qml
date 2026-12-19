@@ -168,21 +168,12 @@ Rectangle {
             Layout.fillHeight: true
             spacing: 4
 
-            RowLayout {
+            Text {
                 Layout.leftMargin: 12
-                spacing: 6
-                VectorIcon {
-                    width: 13
-                    height: 13
-                    iconColor: Theme.accent
-                    pathData: Icons.iconPlaylist
-                }
-                Text {
-                    text: "Playlists"
-                    color: Theme.textMuted
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
-                }
+                text: "Playlists"
+                color: Theme.textMuted
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
             }
 
             ListView {
@@ -205,15 +196,9 @@ Rectangle {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 10
+                        anchors.leftMargin: 12
                         anchors.rightMargin: 8
                         spacing: 8
-                        VectorIcon {
-                            width: 13
-                            height: 13
-                            iconColor: plHover.hovered || plRow.activeFocus ? Theme.accent : Theme.textDim
-                            pathData: Icons.iconPlaylist
-                        }
                         Text {
                             Layout.fillWidth: true
                             verticalAlignment: Text.AlignVCenter
@@ -255,7 +240,42 @@ Rectangle {
             columnSpacing: 2
             rowSpacing: 2
 
+            Rectangle {
+                id: settingsButton
+                visible: !root.compactRail
+                implicitWidth: settingsLabel.implicitWidth + 20
+                height: 28
+                radius: Theme.radiusSm
+                color: settingsHover.hovered ? Theme.surfaceHover : "transparent"
+                activeFocusOnTab: visible
+                Accessible.role: Accessible.Button
+                Accessible.name: "Settings"
+
+                Text {
+                    id: settingsLabel
+                    anchors.centerIn: parent
+                    text: "Settings"
+                    color: settingsHover.hovered || settingsButton.activeFocus ? Theme.text : Theme.textMuted
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                }
+                HoverHandler { id: settingsHover }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.settingsClicked()
+                }
+                Keys.onPressed: (event) => {
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                        root.settingsClicked()
+                        event.accepted = true
+                    }
+                }
+                FocusRing { target: settingsButton; targetRadius: settingsButton.radius }
+            }
+
             IconButton {
+                visible: root.compactRail
                 implicitWidth: 30
                 implicitHeight: 30
                 iconSize: 15
@@ -272,17 +292,13 @@ Rectangle {
                 radius: Theme.radiusSm
                 color: loginHover.hovered ? Theme.surfaceHover : "transparent"
                 activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: app.authHelperAvailable ? "Sign in" : "Enter token"
 
                 RowLayout {
                     id: loginRow
                     anchors.centerIn: parent
                     spacing: 6
-                    VectorIcon {
-                        width: 13
-                        height: 13
-                        iconColor: loginHover.hovered || loginButton.activeFocus ? Theme.accent : Theme.textMuted
-                        pathData: app.authHelperAvailable ? Icons.iconLogin : Icons.iconKey
-                    }
                     Text {
                         id: loginLabel
                         text: app.authHelperAvailable ? "Sign In" : "Token"

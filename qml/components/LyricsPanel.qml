@@ -77,13 +77,6 @@ Item {
         visible: app.lyrics.length === 0
         spacing: 10
 
-        IconBadge {
-            Layout.alignment: Qt.AlignHCenter
-            size: root.largeMode ? 46 : 38
-            iconSize: root.largeMode ? 23 : 19
-            iconPath: app.hasActiveTrack ? Icons.iconLyrics : Icons.iconMusic
-        }
-
         Text {
             Layout.alignment: Qt.AlignHCenter
             text: app.hasActiveTrack ? "No lyrics available" : "Nothing playing"

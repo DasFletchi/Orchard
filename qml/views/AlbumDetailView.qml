@@ -100,24 +100,14 @@ Item {
                     }
 
                     // Type, genre and year belong under the title, not as an eyebrow.
-                    RowLayout {
+                    Text {
                         Layout.fillWidth: true
-                        spacing: 6
-                        VectorIcon {
-                            width: 13
-                            height: 13
-                            iconColor: Theme.accentText
-                            pathData: root.collection.isPlaylist ? Icons.iconPlaylist : Icons.iconDisc
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            text: [root.collection.isPlaylist ? "Playlist" : "Album",
-                                   root.collection.genre, root.collection.releaseYear]
-                                  .filter(Boolean).join(" · ")
-                            color: Theme.textMuted
-                            font.pixelSize: 13
-                            elide: Text.ElideRight
-                        }
+                        text: [root.collection.isPlaylist ? "Playlist" : "Album",
+                               root.collection.genre, root.collection.releaseYear]
+                              .filter(Boolean).join(" · ")
+                        color: Theme.textMuted
+                        font.pixelSize: 13
+                        elide: Text.ElideRight
                     }
 
                     RowLayout {
@@ -134,13 +124,6 @@ Item {
                             RowLayout {
                                 anchors.centerIn: parent
                                 spacing: 6
-                                VectorIcon {
-                                    width: 12
-                                    height: 12
-                                    filled: true
-                                    iconColor: Theme.text
-                                    pathData: Icons.iconPlay
-                                }
                                 Text {
                                     id: playLbl
                                     text: "Play"
@@ -200,12 +183,6 @@ Item {
                                 id: shufRow
                                 anchors.centerIn: parent
                                 spacing: 6
-                                VectorIcon {
-                                    width: 13
-                                    height: 13
-                                    iconColor: Theme.accentText
-                                    pathData: Icons.iconShuffle
-                                }
                                 Text {
                                     id: shufLbl
                                     text: "Shuffle"
@@ -265,19 +242,10 @@ Item {
         spacing: 16
         visible: root.loading
 
-        RowLayout {
-            spacing: 6
-            VectorIcon {
-                width: 13
-                height: 13
-                iconColor: Theme.textMuted
-                pathData: Icons.iconRefresh
-            }
-            Text {
-                text: "Loading album…"
-                color: Theme.textMuted
-                font.pixelSize: 13
-            }
+        Text {
+            text: "Loading album…"
+            color: Theme.textMuted
+            font.pixelSize: 13
         }
 
         RowLayout {
@@ -321,14 +289,6 @@ Item {
         spacing: 10
         visible: root.collection.error === true
 
-        IconBadge {
-            Layout.alignment: Qt.AlignHCenter
-            size: 40
-            iconSize: 20
-            iconPath: Icons.iconAlert
-            iconColor: Theme.warning
-        }
-
         Text {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
@@ -353,12 +313,6 @@ Item {
                 id: retryRow
                 anchors.centerIn: parent
                 spacing: 6
-                VectorIcon {
-                    width: 13
-                    height: 13
-                    iconColor: Theme.accentText
-                    pathData: Icons.iconRefresh
-                }
                 Text {
                     id: retryTxt
                     text: "Retry"

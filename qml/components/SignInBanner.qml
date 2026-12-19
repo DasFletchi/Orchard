@@ -22,13 +22,6 @@ Rectangle {
         anchors.margins: 14
         spacing: 12
 
-        IconBadge {
-            Layout.alignment: Qt.AlignVCenter
-            size: 38
-            iconSize: 19
-            iconPath: Icons.iconUser
-        }
-
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 2
@@ -60,12 +53,6 @@ Rectangle {
                 id: loginRow
                 anchors.centerIn: parent
                 spacing: 6
-                VectorIcon {
-                    width: 13
-                    height: 13
-                    iconColor: Theme.text
-                    pathData: app.authHelperAvailable ? Icons.iconLogin : Icons.iconKey
-                }
                 Text {
                     id: loginText
                     text: app.authHelperAvailable ? "Sign In" : "Enter Token"

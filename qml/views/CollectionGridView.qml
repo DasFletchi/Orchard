@@ -7,7 +7,6 @@ import "../components"
 Item {
     id: root
     property string heading: ""
-    property string headingIcon: Icons.iconLibrary
     property string subheading: ""
     property string emptyText: ""
     property string loadErrorText: "Failed to load library."
@@ -80,11 +79,6 @@ Item {
                     visible: root.collections.length > 0 || root.heading !== ""
                     Layout.fillWidth: true
                     spacing: 12
-                    IconBadge {
-                        size: 38
-                        iconSize: 19
-                        iconPath: root.headingIcon
-                    }
                     Text {
                         Layout.fillWidth: true
                         text: root.heading
@@ -102,20 +96,11 @@ Item {
                 }
 
                 // Loading skeletons instead of a blank page on first library sync.
-                RowLayout {
+                Text {
                     visible: root.loading && root.collections.length === 0
-                    spacing: 6
-                    VectorIcon {
-                        width: 13
-                        height: 13
-                        iconColor: Theme.textMuted
-                        pathData: Icons.iconRefresh
-                    }
-                    Text {
-                        text: "Loading…"
-                        color: Theme.textMuted
-                        font.pixelSize: 13
-                    }
+                    text: "Loading…"
+                    color: Theme.textMuted
+                    font.pixelSize: 13
                 }
 
                 Grid {
@@ -163,24 +148,12 @@ Item {
                 Layout.topMargin: 8
                 spacing: 12
 
-                RowLayout {
+                Text {
                     Layout.fillWidth: true
-                    spacing: 7
-                    VectorIcon {
-                        Layout.alignment: Qt.AlignTop
-                        Layout.topMargin: 2
-                        width: 14
-                        height: 14
-                        iconColor: Theme.warning
-                        pathData: Icons.iconAlert
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.loadErrorText
-                        color: Theme.textMuted
-                        font.pixelSize: 13
-                        wrapMode: Text.WordWrap
-                    }
+                    text: root.loadErrorText
+                    color: Theme.textMuted
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
                 }
 
                 Rectangle {
@@ -197,12 +170,6 @@ Item {
                         id: libraryRetryRow
                         anchors.centerIn: parent
                         spacing: 6
-                        VectorIcon {
-                            width: 13
-                            height: 13
-                            iconColor: Theme.accentText
-                            pathData: Icons.iconRefresh
-                        }
                         Text {
                             id: libraryRetryTxt
                             text: "Retry"
@@ -227,29 +194,17 @@ Item {
                 }
             }
 
-            RowLayout {
+            Text {
                 visible: root.emptyText !== ""
                          && root.collections.length === 0
                          && !root.loadError
                          && !root.loading
                 Layout.fillWidth: true
                 Layout.topMargin: 8
-                spacing: 8
-                VectorIcon {
-                    Layout.alignment: Qt.AlignTop
-                    Layout.topMargin: 2
-                    width: 15
-                    height: 15
-                    iconColor: Theme.accent
-                    pathData: root.headingIcon
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: root.emptyText
-                    color: Theme.textMuted
-                    font.pixelSize: 13
-                    wrapMode: Text.WordWrap
-                }
+                text: root.emptyText
+                color: Theme.textMuted
+                font.pixelSize: 13
+                wrapMode: Text.WordWrap
             }
         }
     }

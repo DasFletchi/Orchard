@@ -18,26 +18,12 @@ Item {
     }
     readonly property var recent: app.history || []
 
-    component SectionTitle: RowLayout {
-        id: titleRoot
-        property string text: ""
-        property string iconPath: ""
+    component SectionTitle: Text {
         Layout.fillWidth: true
-        spacing: 6
-        VectorIcon {
-            width: 12
-            height: 12
-            iconColor: Theme.accent
-            pathData: titleRoot.iconPath
-        }
-        Text {
-            Layout.fillWidth: true
-            text: titleRoot.text
-            color: Theme.textDim
-            font.pixelSize: 11
-            font.weight: Font.DemiBold
-            font.letterSpacing: 1.3
-        }
+        color: Theme.textDim
+        font.pixelSize: 11
+        font.weight: Font.DemiBold
+        font.letterSpacing: 1.3
     }
 
     component TrackLine: Rectangle {
@@ -112,21 +98,12 @@ Item {
                 onClicked: line.removeRequested()
             }
 
-            RowLayout {
+            Text {
                 visible: line.current
-                spacing: 4
-                VectorIcon {
-                    width: 11
-                    height: 11
-                    iconColor: Theme.accent
-                    pathData: Icons.iconEqualizer
-                }
-                Text {
-                    text: "Playing"
-                    color: Theme.accentText
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
-                }
+                text: "Playing"
+                color: Theme.accentText
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
             }
         }
 
@@ -167,7 +144,7 @@ Item {
             spacing: 6
 
             // NOW PLAYING -----------------------------------------------------
-            SectionTitle { text: "NOW PLAYING"; iconPath: Icons.iconEqualizer }
+            SectionTitle { text: "NOW PLAYING" }
 
             TrackLine {
                 visible: app.hasActiveTrack
@@ -176,25 +153,13 @@ Item {
                 onJump: app.togglePlayPause()
             }
 
-            RowLayout {
+            Text {
                 visible: !app.hasActiveTrack
                 Layout.fillWidth: true
                 Layout.topMargin: 2
-                spacing: 6
-                VectorIcon {
-                    Layout.alignment: Qt.AlignTop
-                    Layout.topMargin: 2
-                    width: 13
-                    height: 13
-                    iconColor: Theme.textDim
-                    pathData: Icons.iconInfo
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: "Nothing playing."
-                    color: Theme.textMuted
-                    font.pixelSize: 13
-                }
+                text: "Nothing playing."
+                color: Theme.textMuted
+                font.pixelSize: 13
             }
 
             Item { Layout.preferredHeight: 6 }
@@ -202,7 +167,7 @@ Item {
             // UP NEXT ---------------------------------------------------------
             RowLayout {
                 Layout.fillWidth: true
-                SectionTitle { Layout.fillWidth: true; text: "UP NEXT"; iconPath: Icons.iconList }
+                SectionTitle { Layout.fillWidth: true; text: "UP NEXT" }
                 Text {
                     visible: root.upNext.length > 0
                     text: root.upNext.length
@@ -222,27 +187,15 @@ Item {
                 }
             }
 
-            RowLayout {
+            Text {
                 visible: root.upNext.length === 0
                 Layout.fillWidth: true
                 Layout.topMargin: 2
-                spacing: 6
-                VectorIcon {
-                    Layout.alignment: Qt.AlignTop
-                    Layout.topMargin: 2
-                    width: 13
-                    height: 13
-                    iconColor: Theme.textDim
-                    pathData: app.stationMode ? Icons.iconRadio : Icons.iconList
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: app.stationMode ? "The station picks the next tracks as it goes."
-                                          : "Nothing queued after this track."
-                    color: Theme.textMuted
-                    font.pixelSize: 13
-                    wrapMode: Text.WordWrap
-                }
+                text: app.stationMode ? "The station picks the next tracks as it goes."
+                                      : "Nothing queued after this track."
+                color: Theme.textMuted
+                font.pixelSize: 13
+                wrapMode: Text.WordWrap
             }
 
             Item { Layout.preferredHeight: 10 }
@@ -250,7 +203,7 @@ Item {
             // RECENTLY PLAYED -------------------------------------------------
             RowLayout {
                 Layout.fillWidth: true
-                SectionTitle { Layout.fillWidth: true; text: "RECENTLY PLAYED"; iconPath: Icons.iconHistory }
+                SectionTitle { Layout.fillWidth: true; text: "RECENTLY PLAYED" }
 
                 Rectangle {
                     id: clearHistoryBtn
@@ -266,13 +219,6 @@ Item {
                         id: clearHistoryRow
                         anchors.centerIn: parent
                         spacing: 4
-                        VectorIcon {
-                            width: 11
-                            height: 11
-                            iconColor: clearHistoryHover.hovered || clearHistoryBtn.activeFocus
-                                       ? Theme.accentText : Theme.textDim
-                            pathData: Icons.iconTrash
-                        }
                         Text {
                             text: "Clear"
                             color: clearHistoryHover.hovered || clearHistoryBtn.activeFocus
@@ -308,25 +254,13 @@ Item {
                 }
             }
 
-            RowLayout {
+            Text {
                 visible: root.recent.length === 0
                 Layout.fillWidth: true
                 Layout.topMargin: 2
-                spacing: 6
-                VectorIcon {
-                    Layout.alignment: Qt.AlignTop
-                    Layout.topMargin: 2
-                    width: 13
-                    height: 13
-                    iconColor: Theme.textDim
-                    pathData: Icons.iconHistory
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: "Nothing played yet."
-                    color: Theme.textMuted
-                    font.pixelSize: 13
-                }
+                text: "Nothing played yet."
+                color: Theme.textMuted
+                font.pixelSize: 13
             }
         }
     }

@@ -194,12 +194,6 @@ Item {
                 }
             }
 
-            VectorIcon {
-                Layout.preferredWidth: 14
-                Layout.preferredHeight: 14
-                iconColor: albumHover.hovered ? Theme.text : Theme.textDim
-                pathData: Icons.iconChevronRight
-            }
         }
 
         HoverHandler { id: albumHover }
@@ -277,26 +271,17 @@ Item {
                         // A round portrait is the strongest difference from
                         // the square album header.
                         source: root.profile.artworkUrl || ""
+                        fallbackText: (root.profile.name || "?").slice(0, 1).toUpperCase()
                     }
                 }
 
-                Row {
+                Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 6
-                    VectorIcon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 12
-                        height: 12
-                        iconColor: Theme.accent
-                        pathData: Icons.iconMic
-                    }
-                    Text {
-                        text: "ARTIST"
-                        color: Theme.textDim
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: 2.2
-                    }
+                    text: "ARTIST"
+                    color: Theme.textDim
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 2.2
                 }
 
                 Text {
@@ -368,14 +353,6 @@ Item {
                         Row {
                             anchors.centerIn: parent
                             spacing: 7
-                            VectorIcon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 12
-                                height: 12
-                                filled: true
-                                iconColor: Theme.text
-                                pathData: Icons.iconPlay
-                            }
                             Text {
                                 id: playLabel
                                 text: "Play"
@@ -419,13 +396,6 @@ Item {
                         Row {
                             anchors.centerIn: parent
                             spacing: 7
-                            VectorIcon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 12
-                                height: 12
-                                iconColor: Theme.text
-                                pathData: Icons.iconShuffle
-                            }
                             Text {
                                 id: shuffleLabel
                                 text: "Shuffle"
@@ -479,12 +449,6 @@ Item {
                         Layout.fillWidth: true
                         Layout.bottomMargin: 4
                         spacing: 7
-                        VectorIcon {
-                            width: 16
-                            height: 16
-                            iconColor: Theme.accent
-                            pathData: root.chartSongs.length > 0 ? Icons.iconTrending : Icons.iconSongs
-                        }
                         Text {
                             Layout.fillWidth: true
                             // Without the catalog chart the column shows the
@@ -529,12 +493,6 @@ Item {
                         Layout.fillWidth: true
                         Layout.bottomMargin: 4
                         spacing: 7
-                        VectorIcon {
-                            width: 16
-                            height: 16
-                            iconColor: Theme.accent
-                            pathData: Icons.iconDisc
-                        }
                         Text {
                             Layout.fillWidth: true
                             text: "Albums"
@@ -565,14 +523,6 @@ Item {
                 visible: root.songs.length === 0 && root.albums.length === 0
                 spacing: 12
 
-                IconBadge {
-                    Layout.alignment: Qt.AlignHCenter
-                    size: 40
-                    iconSize: 20
-                    iconPath: root.failed ? Icons.iconAlert : (root.loading ? Icons.iconRefresh : Icons.iconMic)
-                    iconColor: root.failed ? Theme.warning : Theme.accentText
-                }
-
                 Text {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
@@ -600,12 +550,6 @@ Item {
                         id: retryRow
                         anchors.centerIn: parent
                         spacing: 6
-                        VectorIcon {
-                            width: 13
-                            height: 13
-                            iconColor: Theme.accentText
-                            pathData: Icons.iconRefresh
-                        }
                         Text {
                             id: retryLabel
                             text: "Retry"
