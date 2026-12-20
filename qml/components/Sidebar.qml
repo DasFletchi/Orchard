@@ -240,42 +240,8 @@ Rectangle {
             columnSpacing: 2
             rowSpacing: 2
 
-            Rectangle {
-                id: settingsButton
-                visible: !root.compactRail
-                implicitWidth: settingsLabel.implicitWidth + 20
-                height: 28
-                radius: Theme.radiusSm
-                color: settingsHover.hovered ? Theme.surfaceHover : "transparent"
-                activeFocusOnTab: visible
-                Accessible.role: Accessible.Button
-                Accessible.name: "Settings"
-
-                Text {
-                    id: settingsLabel
-                    anchors.centerIn: parent
-                    text: "Settings"
-                    color: settingsHover.hovered || settingsButton.activeFocus ? Theme.text : Theme.textMuted
-                    font.pixelSize: 13
-                    font.weight: Font.Medium
-                }
-                HoverHandler { id: settingsHover }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.settingsClicked()
-                }
-                Keys.onPressed: (event) => {
-                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                        root.settingsClicked()
-                        event.accepted = true
-                    }
-                }
-                FocusRing { target: settingsButton; targetRadius: settingsButton.radius }
-            }
-
+            // The gear is the one deliberate icon left in the sidebar actions.
             IconButton {
-                visible: root.compactRail
                 implicitWidth: 30
                 implicitHeight: 30
                 iconSize: 15
